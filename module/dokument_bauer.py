@@ -571,7 +571,7 @@ def apa_typst_erzeugen(
     kurs_zeile = f"  #text()[{typst_maskieren(kurs)}]\n" if kurs else ""
     dozent_zeile = f"  #text()[{typst_maskieren(dozent)}]\n" if dozent else ""
 
-    return f"""#show link: set text(fill: rgb("#0b57d0"))
+    return f"""#show link: set text(fill: rgb("#000000"))
 #set page(
   paper: "us-letter",
   margin: (x: 25.4mm, top: 25.4mm, bottom: 25.4mm),
@@ -773,7 +773,7 @@ def standard_typst_erzeugen(
 
     return f"""#import "@preview/droplet:0.3.1": dropcap
 
-#show link: set text(fill: rgb("#000000"))
+#show link: set text(fill: rgb("#0b57d0"))
 #show "_": "_" + sym.zws
 #show "/": "/" + sym.zws
 

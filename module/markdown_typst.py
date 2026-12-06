@@ -85,7 +85,7 @@ def inhalt_zu_typst(text: str) -> str:
         links.append(f'{typst_maskieren(praefix)}#link("{typst_zeichenkette_maskieren(url)}")[{typst_maskieren(url)}]')
         return f"TYPSTLINKPLH{idx}ENDE{rest}"
 
-    text = re.sub(r"\[([^\]]+)\]\((https?://[^\s\)]+)\)", _speichere_md_link, text)
+    text = re.sub(r"\[([^\]]+)\]\((https?://(?:[^\s()]+|\([^\s()]*\))+)\)", _speichere_md_link, text)
     text = re.sub(r'https?://[^\s<>"\'\[\]]+', _speichere_nackte_url, text)
     text = re.sub(r'\b(doi:\s*)(10\.\d{4,9}/[^\s<>"\'\[\]]+)', _speichere_doi, text, flags=re.I)
 
@@ -408,13 +408,9 @@ def ueberschrift_typst_erzeugen(
         oben = (f"{2.8 + (leerzeilen_davor - 1) * 1.0:g}em" if leerzeilen_davor > 1 else "2.8em") if hat_abstand_davor else enger_abstand
         unten = (f"{2.8 + extra_danach * 1.0:g}em" if extra_danach > 0 else "2.8em") if hat_abstand_danach else enger_abstand
         zentriert = "true"
-    elif fmt in ("br1", "br2"):
+    elif fmt in ("br1", "br2", "br3"):
         oben = (f"{2.0 + (leerzeilen_davor - 1) * 1.0:g}em" if leerzeilen_davor > 1 else "2.0em") if hat_abstand_davor else enger_abstand
         unten = (f"{1.0 + extra_danach * 1.0:g}em" if extra_danach > 0 else "1.0em") if hat_abstand_danach else enger_abstand
-        zentriert = "false"
-    elif fmt == "br3":
-        oben = (f"{1.8 + (leerzeilen_davor - 1) * 1.0:g}em" if leerzeilen_davor > 1 else "1.8em") if hat_abstand_davor else enger_abstand
-        unten = (f"{0.55 + extra_danach * 1.0:g}em" if extra_danach > 0 else "0.55em") if hat_abstand_danach else "0.55em"
         zentriert = "false"
     else:
         oben = (f"{1.2 + (leerzeilen_davor - 1) * 1.0:g}em" if leerzeilen_davor > 1 else "1.2em") if hat_abstand_davor else enger_abstand

@@ -214,13 +214,14 @@ class TestMarkdownUndTextkoerper(unittest.TestCase):
 
     def test_inhalt_zu_typst_sonderzeichen_und_links(self):
         ausgabe = inhalt_zu_typst(
-            'Kosten #1 [A] @2 $3 & **Fett** _Kursiv_ `code("x")` [Klick](https://example.org/a"b).'
+            'Kosten #1 [A] @2 $3 & **Fett** _Kursiv_ `code("x")` [Klick](https://example.org/a"b) und (siehe [Wiki](https://de.wikipedia.org/wiki/Test_(1))).'
         )
         self.assertIn(r"\#", ausgabe)
         self.assertIn(r"\[", ausgabe)
         self.assertIn("#strong[Fett]", ausgabe)
         self.assertIn("#emph[Kursiv]", ausgabe)
         self.assertIn('#link("https://example.org/a\\"b")[Klick]', ausgabe)
+        self.assertIn('#link("https://de.wikipedia.org/wiki/Test_(1)")[Wiki]', ausgabe)
 
     def test_bildpfad_aufloesen_vorhanden_und_fehlend(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -553,8 +554,13 @@ class TestSchriftartenUndOfflineTypst(unittest.TestCase):
             self.assertIn("justify: false", typst_br3)
             self.assertIn('linebreaks: "simple"', typst_br3)
             self.assertIn("1 zentrierte Zeile ganz oben, br3", typst_br3)
+            self.assertIn('#show link: set text(fill: rgb("#0b57d0"))', typst_br3)
+            self.assertIn("above_gap: 2.0em, below_gap: 1.0em", typst_br3)
             self.assertNotIn("justify: true", typst_br3)
             self.assertNotIn("hyphenate: true", typst_br3)
+
+            typst_apa = apa_typst_erzeugen(txt_pfad)
+            self.assertTrue(typst_apa.startswith('#show link: set text(fill: rgb("#000000"))'))
 
             typst_br3_blocksatz = standard_typst_erzeugen(
                 txt_pfad,
@@ -672,15 +678,15 @@ class TestSchriftartenUndOfflineTypst(unittest.TestCase):
 
     def test_br3_absatzabstaende_und_einzuege_inkl_literaturverzeichnis(self):
         text_leerzeilen = (
-            "Erster Absatz ohne Einzug mit ausreichend Text für einen Testabsatz.\n\n"
-            "Zweiter Absatz nach einer Leerzeile muss einen sichtbaren Abstand erhalten.\n\n"
+            "Erster Absatz ohne Einzug. Er enthält zwei Sätze für normalen Fließtext.\n\n"
+            "Zweiter Absatz nach einer Leerzeile. Auch dieser Absatz hat zwei Sätze für den Abstandstest.\n\n"
             "Quellen\n\n"
             "Müller, A. (2023). Klimawandel in Europa. Berlin: Wissenschaftsverlag.\n"
             "Schmidt, B. (2024). Umweltpolitik im Wandel. München: Praxisverlag.\n"
         )
         text_einzuege = (
-            "  Erster eingerückter Absatz ohne Leerzeile davor.\n"
-            "  Zweiter eingerückter Absatz folgt direkt ohne Leerzeile.\n\n"
+            "  Erster eingerückter Absatz ohne Leerzeile davor. Er enthält ebenfalls zwei Sätze.\n"
+            "  Zweiter eingerückter Absatz folgt direkt ohne Leerzeile. Auch hier stehen zwei Sätze.\n\n"
             "Quellen\n\n"
             "Müller, A. (2023). Klimawandel in Europa. Berlin: Wissenschaftsverlag.\n"
             "Schmidt, B. (2024). Umweltpolitik im Wandel. München: Praxisverlag.\n"

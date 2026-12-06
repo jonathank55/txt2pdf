@@ -1059,15 +1059,10 @@ def literaturverzeichnis_typst(
             f"{trenner}#render_section_heading([{h_esc}], align_center: true, "
             f"font_attr: {bib_schrift_arg}, font_size: {titelgroesse}, above_gap: 2.8em, below_gap: 2.8em)"
         )
-    elif fmt in ("br1", "br2"):
+    elif fmt in ("br1", "br2", "br3"):
         kopf = (
             f"#v(1.0em)\n#render_section_heading([{h_esc}], align_center: false, "
             f"font_attr: {bib_schrift_arg}, font_size: {titelgroesse}, above_gap: 2.0em, below_gap: 1.0em)"
-        )
-    elif fmt == "br3":
-        kopf = (
-            f"#v(0.8em)\n#render_section_heading([{h_esc}], align_center: false, "
-            f"font_attr: {bib_schrift_arg}, font_size: {titelgroesse}, above_gap: 1.8em, below_gap: 0.55em)"
         )
     else:
         trenner = '#v(1.0em)\n#line(length: 100%, stroke: 0.3pt + rgb("#000000"))\n#v(0.6em)\n' if trennlinie_anzeigen else "#v(1.0em)\n"
