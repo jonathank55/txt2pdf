@@ -1042,11 +1042,11 @@ def literaturverzeichnis_typst(
     if koerper_einzug_nutzen:
         for idx, c in enumerate(zitate):
             vorsatz = "" if idx == 0 else f"#h({einzug_str})"
-            eintraege_typst.append(f"#block(inset: (bottom: 0pt))[\n  {vorsatz}{c['formatted']}\n]")
+            eintraege_typst.append(f"#block(width: 100%, inset: (bottom: 0pt))[\n  {vorsatz}{c['formatted']}\n]")
         par_haengend = "0pt"
     else:
         for c in zitate:
-            eintraege_typst.append(f"#block(inset: (bottom: 3.5mm))[\n  {c['formatted']}\n]")
+            eintraege_typst.append(f"#block(width: 100%, inset: (bottom: 3.5mm))[\n  {c['formatted']}\n]")
         par_haengend = haengender_einzug
 
     koerper = "\n".join(eintraege_typst)

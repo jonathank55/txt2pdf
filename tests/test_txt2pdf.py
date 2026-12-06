@@ -882,6 +882,81 @@ class TestSchriftartenUndOfflineTypst(unittest.TestCase):
             self.assertTrue(erfolg)
             self.assertTrue(os.path.isfile(pdf_pfad))
 
+    def test_literaturverzeichnis_blocksatz_und_flattersatz_konsistent_alle_formate(self):
+        inhalt = (
+            "First analytical paragraph without indentation in English so hyphenation matches.\n"
+            "\tSecond indented paragraph with enough English words across the columns to test layout.\n\n"
+            "Sources\n\n"
+            "https://data.lacity.org/Administration-Finance/Listing-of-Active-Businesses/6rrh-rzua/about_data\n"
+            "https://public.tableau.com/authoring/Group7Tableau/Blatt1#1\n"
+        )
+        fake_meta = {
+            "https://data.lacity.org/Administration-Finance/Listing-of-Active-Businesses/6rrh-rzua/about_data": {
+                "author": "Data.lacity.org",
+                "year": "2016",
+                "title": "About data",
+                "source": "Data.lacity.org",
+            },
+            "https://public.tableau.com/authoring/Group7Tableau/Blatt1#1": {
+                "author": "Public.tableau.com",
+                "year": "1970",
+                "title": "Tableau",
+                "source": "Public.tableau.com",
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp, mock.patch(
+            "module.zitate.link_untersuchen",
+            side_effect=lambda u: fake_meta.get(u),
+        ):
+            txt_pfad = os.path.join(tmp, "Quellen_Konsistenz.txt")
+            with open(txt_pfad, "w", encoding="utf-8") as f:
+                f.write(inhalt)
+
+            for fmt, profil in FORMAT_PROFILE.items():
+                if fmt == "apa":
+                    src = apa_typst_erzeugen(txt_pfad)
+                    erwartet_justify = "justify: false"
+                    erwartet_breaks = 'linebreaks: "simple"'
+                else:
+                    src = standard_typst_erzeugen(txt_pfad, fmt)
+                    ist_blocksatz = bool(profil["blocksatz"])
+                    erwartet_justify = "justify: true" if ist_blocksatz else "justify: false"
+                    erwartet_breaks = 'linebreaks: "optimized"' if ist_blocksatz else 'linebreaks: "simple"'
+
+                bib_start = src.rfind("#render_section_heading([")
+                self.assertNotEqual(bib_start, -1, f"Literaturverzeichnis fehlt in '{fmt}'")
+                bib_abschnitt = src[bib_start:]
+
+                self.assertIn(erwartet_justify, bib_abschnitt, f"Uneinheitliches justify im Literaturverzeichnis ({fmt})")
+                self.assertIn(erwartet_breaks, bib_abschnitt, f"Uneinheitliche linebreaks im Literaturverzeichnis ({fmt})")
+                self.assertIn("#block(width: 100%, inset:", bib_abschnitt, f"Fehlende volle Breite im Literaturverzeichnis ({fmt})")
+                self.assertNotIn("#block(inset:", bib_abschnitt, f"Block ohne width: 100% gefunden ({fmt})")
+
+                if fmt != "apa":
+                    src_flatter = standard_typst_erzeugen(txt_pfad, fmt, linksbuendig=True)
+                    bib_flatter = src_flatter[src_flatter.rfind("#render_section_heading(["):]
+                    self.assertIn("justify: false", bib_flatter)
+                    self.assertIn('linebreaks: "simple"', bib_flatter)
+
+                    src_block = standard_typst_erzeugen(txt_pfad, fmt, linksbuendig=False)
+                    bib_block = src_block[src_block.rfind("#render_section_heading(["):]
+                    self.assertIn("justify: true", bib_block)
+                    self.assertIn('linebreaks: "optimized"', bib_block)
+
+            pdf_br2 = os.path.join(tmp, "konsistenz_br2.pdf")
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                ok = datei_umwandeln(txt_pfad, ausgabepfad=pdf_br2, format_vorgabe="br2")
+            self.assertTrue(ok)
+            self.assertTrue(os.path.isfile(pdf_br2))
+
+            if shutil.which("pdftotext"):
+                bbox = subprocess.check_output(["pdftotext", "-bbox", pdf_br2, "-"], text=True)
+                m_data = re.search(r'xMax="([\d.]+)"[^>]*>data\.</word>', bbox)
+                m_tableau = re.search(r'xMax="([\d.]+)"[^>]*>Tableau\.</word>', bbox)
+                self.assertIsNotNone(m_data)
+                self.assertIsNotNone(m_tableau)
+                self.assertLess(abs(float(m_data.group(1)) - float(m_tableau.group(1))), 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()
