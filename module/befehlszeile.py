@@ -50,7 +50,7 @@ Dokumentdaten & Extras:
   -t, --titel TEXT        Titel überschreiben
   -a, --autor TEXT        Autor überschreiben
   -d, --datum TEXT        Datum setzen
-  -i, --bild PFAD         Abbildung anhängen (oder ##Pfad im Text nutzen)
+  -i, --bild PFAD         Abbildung anhängen (oder Bildpfad direkt im Text nutzen)
   -l, --literatur-aus     Automatisches Literaturverzeichnis ausschalten
   -L, --sprache CODE      Übersetzung via DeepL (z. B. en, de, es)
   --vorschau              Erzeugtes PDF nach dem Erstellen öffnen

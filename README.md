@@ -60,7 +60,7 @@ txt2pdf [OPTIONEN] DATEI
 - `--blocksatz`: Blocksatz erzwingen
 - `--keine-silbentrennung` / `--silbentrennung`: Silbentrennung gezielt aus- bzw. einschalten
 - `-t, --titel TEXT`, `-a, --autor TEXT`, `-d, --datum TEXT`: Dokumentdaten überschreiben
-- `-i, --bild PFAD`: Abbildung anhängen (alternativ `##Pfad/zur/Datei` im Dokument)
+- `-i, --bild PFAD`: Abbildung anhängen (alternativ Bilddateipfad direkt im Dokument)
 - `-l, --literatur-aus`: Automatisches Literaturverzeichnis ausschalten (Links bleiben klickbar im Text)
 - `-L, --sprache CODE`: Optionale Übersetzung via DeepL (`en`, `de`, `es`, …)
 - `--vorschau`: Erzeugtes PDF direkt nach der Erstellung öffnen

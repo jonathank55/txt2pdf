@@ -350,7 +350,7 @@ def metadatenvorspann_trennen(
                 if naechste and (ist_autorenname(naechste) or any(r.match(naechste) for r in datums_regexe)):
                     hat_metadaten_danach = True
                     break
-            if hat_metadaten_danach and len(zeile_s) <= 250 and not zeile_s.startswith(("-", "*", "•", "##", ">")):
+            if hat_metadaten_danach and len(zeile_s) <= 250 and not zeile_s.startswith(("-", "*", "•", "#", ">")):
                 if not ist_autorenname(zeile_s):
                     gefundener_titel = zeile_s
                     idx += 1
@@ -386,7 +386,7 @@ def ist_einzelner_satz(text: str) -> bool:
     sauber = re.sub(r"^#{1,6}\s*", "", s).strip()
     if not sauber:
         return False
-    if sauber.startswith(("http://", "https://", "doi:", "10.", "##", ">", "-", "*", "•")):
+    if sauber.startswith(("http://", "https://", "doi:", "10.", ">", "-", "*", "•")):
         return False
 
     gliederung = r"^(?:(?:Kapitel|Abschnitt|Teil|Section|Chapter|§)\s+)?(?:\d+|[A-Z]|[IVXLCDM]+)(?:[\.\)]\d+)*[\.\)]?\s*(?::\s*)?"

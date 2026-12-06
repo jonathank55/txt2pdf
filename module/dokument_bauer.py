@@ -674,7 +674,7 @@ def standard_typst_erzeugen(
         titelgroesse = f"{basis_pt + 5.0:g}pt"
     else:
         titelgroesse = f"{basis_pt + 6.0:g}pt"
-    bildunterschrift_groesse = f"{max(basis_pt - 2.0, 3.0):g}pt"
+    bildunterschrift_groesse = f"{max(basis_pt - 1.5, 6.0):g}pt"
     haengender_einzug = "12.7mm" if end_spalten == 1 else "6mm"
 
     koerper_schrift, _ = schriftart_aufloesen(schrift_arg, fmt)

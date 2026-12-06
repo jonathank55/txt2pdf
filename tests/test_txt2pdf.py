@@ -353,8 +353,8 @@ class TestSchriftartenUndOfflineTypst(unittest.TestCase):
             "Außerdem prüfen wir eine eingebundene Abbildung und eine saubere Aufzählung:\n\n"
             "- Punkt eins\n"
             "- Punkt zwei\n\n"
-            "## beispiel.png\n\n"
-            "## /nicht/vorhanden/alt_macos_bild.jpg\n"
+            "beispiel.png\n\n"
+            "/nicht/vorhanden/alt_macos_bild.jpg\n"
         )
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -709,6 +709,49 @@ class TestSchriftartenUndOfflineTypst(unittest.TestCase):
             self.assertIn("#h(3.8mm)", typst_einzug)
             self.assertIn("bottom: 0pt", typst_einzug)
             self.assertIn("hanging-indent: 0pt", typst_einzug)
+
+    def test_automatische_bilderkennung_ohne_raute_und_abbildungsbeschriftung_alle_formate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bild_pfad = os.path.join(tmp, "grafik_1.png")
+            _gueltiges_test_png_schreiben(bild_pfad)
+            unter_bild = os.path.join(tmp, "grafik_2.png")
+            _gueltiges_test_png_schreiben(unter_bild)
+
+            text = (
+                "Bericht über Standortdaten\n\n"
+                "Einleitender Absatz mit zwei Sätzen. Hier folgt gleich die erste Abbildung.\n\n"
+                f"{bild_pfad}\n"
+                "Figure 1. Top 15 ZIP codes by active restaurants. Color assignment: Blue = Downtown LA.\n\n"
+                "Nächster Absatz nach der ersten Abbildung. Auch hier stehen zwei Sätze.\n\n"
+                "grafik_2.png\n\n"
+                "Abbildung 2: Jährliche Neueröffnungen im Vergleich.\n\n"
+                "## kein_bild.png\n"
+            )
+            txt_pfad = os.path.join(tmp, "bilder_test.txt")
+            with open(txt_pfad, "w", encoding="utf-8") as f:
+                f.write(text)
+
+            for fmt in FORMAT_PROFILE:
+                if fmt == "apa":
+                    src = apa_typst_erzeugen(txt_pfad)
+                else:
+                    src = standard_typst_erzeugen(txt_pfad, fmt)
+                self.assertIn('#image("', src, f"Bild nicht erkannt in Format '{fmt}'")
+                self.assertIn("#strong[Figure 1.]", src, f"Figure-Präfix nicht fett in '{fmt}'")
+                self.assertIn("#emph[Top 15 ZIP codes by active restaurants.]", src, f"Bildunterschrift nicht kursiv in '{fmt}'")
+                self.assertIn("#strong[Abbildung 2:]", src, f"Abbildung-Präfix nach Leerzeile nicht erkannt in '{fmt}'")
+                self.assertIn(r"render_section_heading([kein\_bild.png]", src, f"## darf keine Bildsyntax mehr sein in '{fmt}'")
+
+                pdf_pfad = os.path.join(tmp, f"bilder_{fmt}.pdf")
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    ok = datei_umwandeln(
+                        eingabepfad=txt_pfad,
+                        ausgabepfad=pdf_pfad,
+                        format_vorgabe=fmt,
+                        literatur_aus=True,
+                    )
+                self.assertTrue(ok, f"PDF-Bau mit Bildern fehlgeschlagen in '{fmt}'")
+                self.assertTrue(os.path.isfile(pdf_pfad))
 
     def test_automatische_schriftinstallation_laedt_fehlende_schriften(self):
         with tempfile.TemporaryDirectory() as tmp:

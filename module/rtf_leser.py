@@ -11,8 +11,10 @@ from .konfiguration import BIBLIOGRAFIE_WOERTER_MUSTER, STANDARD_FORMAT
 from .markdown_typst import (
     abbildung_typst,
     bildpfad_aufloesen,
+    bildzeile_extrahieren,
     inhalt_zu_typst,
     initial_anwenden,
+    ist_bildunterschrift_kandidat,
     typst_maskieren,
     typst_zeichenkette_maskieren,
     ueberschrift_typst_erzeugen,
@@ -561,8 +563,11 @@ def rtf_zu_typst(
 
     bib_header_re = re.compile(rf"^(?:{BIBLIOGRAFIE_WOERTER_MUSTER})\b:?\s*$", re.IGNORECASE)
     bib_praefix_re = re.compile(rf"^(?:{BIBLIOGRAFIE_WOERTER_MUSTER})\b:?\s*(.*)$", re.IGNORECASE)
+    zu_ueberspringen = set()
 
     for idx, p in enumerate(absaetze):
+        if idx in zu_ueberspringen:
+            continue
         inhalt = re.sub(r"\](?=\()", r"]\\", str(p["typst"]))
         p_klartext = str(p["plain"]).strip()
         klartext_absaetze.append(str(p["plain"]))
@@ -681,6 +686,29 @@ def rtf_zu_typst(
         else:
             abstand_oben = ""
 
+        bild_treffer = bildzeile_extrahieren(p_klartext, dokument_ordner=basis_ordner)
+        if bild_treffer is not None:
+            ziel_roh, alt_text = bild_treffer
+            aufgeloest = bildpfad_aufloesen(ziel_roh, dokument_ordner=basis_ordner)
+            unterschrift_text = alt_text
+            if idx + 1 < len(absaetze):
+                naechstes_p = absaetze[idx + 1]
+                naechstes_leer = int(naechstes_p.get("empty_paragraphs_before", 0))  # type: ignore[arg-type]
+                naechster_text = str(naechstes_p["plain"]).strip()
+                if ist_bildunterschrift_kandidat(naechster_text, naechstes_leer, dokument_ordner=basis_ordner):
+                    unterschrift_text = " ".join(naechster_text.splitlines()).strip()
+                    zu_ueberspringen.add(idx + 1)
+            if aufgeloest:
+                fig_code = abbildung_typst(
+                    aufgeloest,
+                    beschriftung=unterschrift_text,
+                    bildunterschrift_groesse=bildunterschrift_groesse,
+                )
+                typst_bloecke.append(f"{abstand_oben}{fig_code}")
+            else:
+                drucke_warnung(f"Bilddatei nicht gefunden und übersprungen: {ziel_roh}")
+            continue
+
         ist_md_heading = bool(re.match(r"^#{1,6}\s+", p_klartext))
         if p.get("align") == "center":
             typst_bloecke.append(f"{abstand_oben}#align(center)[\n  #par(justify: false)[\n    {inhalt}\n  ]\n]")
@@ -698,6 +726,7 @@ def rtf_zu_typst(
                     leerzeilen_davor=leer_anzahl,
                     leerzeilen_danach=leer_danach,
                     ist_markdown=True,
+                    hat_inhalt_davor=bool(typst_bloecke),
                 )
             )
             letztes_war_ueberschrift = True

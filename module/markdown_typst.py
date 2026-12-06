@@ -175,6 +175,8 @@ def bildpfad_aufloesen(roh_pfad: str, dokument_ordner: str = "") -> Optional[str
     bereinigt = roh_pfad.strip().strip("\"'")
     if bereinigt.startswith("file://"):
         bereinigt = urllib.parse.unquote(bereinigt[7:])
+    if bereinigt.startswith("~"):
+        bereinigt = os.path.expanduser(bereinigt)
 
     unescaped = bereinigt.replace(r"\ ", " ").replace(r"\:", ":")
     basis_name = ntpath.basename(unescaped) or os.path.basename(unescaped)
@@ -205,33 +207,108 @@ def bildpfad_aufloesen(roh_pfad: str, dokument_ordner: str = "") -> Optional[str
     return None
 
 
+_BILDUNTERSCHRIFT_PRAEFIX_RE = re.compile(
+    r"^(?P<praefix>(?:Figure|Fig\.|Abbildung|Abb\.|Grafik|Schaubild|Diagramm|"
+    r"Bild|Foto|Illustration|Chart|Graph|Image|Photo|Table|Tab\.|Tabelle|"
+    r"Figura|Imagen|Gráfico|Cuadro|Tabla|Schéma)"
+    r"(?:\s+(?:\d+(?:[.\-]\d+)*[a-zA-Z]?|[IVXLCDM]+|[A-Z]\b))?"
+    r"\s*(?:[:.]|[–—\-](?=\s)))"
+    r"(?P<rest>.*)$",
+    re.IGNORECASE,
+)
+
+_BILD_QUELLE_PRAEFIX_RE = re.compile(r"^(?:Quelle|Source)\s*:\s*(?P<rest>.+)$", re.IGNORECASE)
+
+
+def bildunterschrift_formatieren(text: str) -> str:
+    """Formatiert eine Abbildungsbeschriftung typografisch mit fettem Präfix und kursiver Beschreibung."""
+    sauber = " ".join(text.strip().splitlines()).strip()
+    if not sauber:
+        return ""
+
+    # Wenn explizite Markdown-Auszeichnungen schon vorhanden sind, direkt konvertieren.
+    if any(z in sauber for z in ("*", "_", "`")):
+        return inhalt_zu_typst(sauber)
+
+    m_pref = _BILDUNTERSCHRIFT_PRAEFIX_RE.match(sauber)
+    if m_pref:
+        praefix = m_pref.group("praefix").strip()
+        rest = m_pref.group("rest").strip()
+        if not rest:
+            return f"#strong[{typst_maskieren(praefix)}]"
+
+        # Trenne den ersten beschreibenden Satz (kursiv) von optionalen Zusatzsätzen (regulär).
+        m_satz = re.match(r"^(?P<erster>.+?[.!?](?:[\"'\)\]]+)?)\s+(?P<weitere>.+)$", rest)
+        if m_satz:
+            erster = inhalt_zu_typst(m_satz.group("erster").strip())
+            weitere = inhalt_zu_typst(m_satz.group("weitere").strip())
+            return f"#strong[{typst_maskieren(praefix)}] #emph[{erster}] {weitere}"
+        return f"#strong[{typst_maskieren(praefix)}] #emph[{inhalt_zu_typst(rest)}]"
+
+    m_quelle = _BILD_QUELLE_PRAEFIX_RE.match(sauber)
+    if m_quelle:
+        return f"#emph[{inhalt_zu_typst(sauber)}]"
+
+    return f"#emph[{inhalt_zu_typst(sauber)}]"
+
+
+def ist_bildunterschrift_kandidat(
+    text: str,
+    leer_davor: int,
+    dokument_ordner: str = "",
+) -> bool:
+    """Prüft, ob der unmittelbar auf ein Bild folgende Absatz als Abbildungsbeschriftung zählt."""
+    flach = " ".join(z.strip() for z in text.splitlines()).strip()
+    if not flach or leer_davor > 1:
+        return False
+    if flach.startswith(("#", ">", "-", "*", "•", "|")) or re.match(r"^\d+[\.\)]\s+", flach):
+        return False
+    if re.match(r"^[=\-_*~]{3,}\s*$", flach):
+        return False
+    if bildzeile_extrahieren(flach, dokument_ordner=dokument_ordner) is not None:
+        return False
+    if re.match(rf"^(?:{BIBLIOGRAFIE_WOERTER_MUSTER})\b:?\s*$", flach, re.IGNORECASE):
+        return False
+
+    if _BILDUNTERSCHRIFT_PRAEFIX_RE.match(flach) or _BILD_QUELLE_PRAEFIX_RE.match(flach):
+        return True
+
+    # Direkt ohne Leerzeile unter einer Bilddatei stehende kompakte Erläuterung (sonstige Beschriftung)
+    if leer_davor == 0 and len(flach) <= 450 and not re.match(r"^https?://", flach, re.IGNORECASE):
+        return True
+    return False
+
+
 def abbildung_typst(
     bildpfad: str,
     beschriftung: str = "",
     quelle: str = "",
-    bildunterschrift_groesse: str = "6pt",
+    bildunterschrift_groesse: str = "8.5pt",
 ) -> str:
-    """Erzeugt einen gerahmten Typst-Abbildungsblock mit optionaler Bildunterschrift."""
+    """Erzeugt einen unzerbrechlichen Typst-Abbildungsblock mit optionaler linksbündiger Bildunterschrift."""
     abs_pfad = typst_zeichenkette_maskieren(os.path.abspath(bildpfad))
-    beschriftung_esc = typst_maskieren(beschriftung) if beschriftung else ""
+    beschriftung_fmt = bildunterschrift_formatieren(beschriftung) if beschriftung else ""
     quelle_esc = typst_maskieren(quelle) if quelle else ""
-    quellen_zusatz = f" _Quelle: {quelle_esc}._" if quelle_esc else ""
+    quellen_zusatz = f" #emph[Quelle: {quelle_esc}.]" if quelle_esc else ""
 
     unterschrift_block = ""
-    if beschriftung_esc or quellen_zusatz:
+    if beschriftung_fmt or quellen_zusatz:
         unterschrift_block = (
-            f'\n      #v(1.4mm)\n'
-            f'      #text(size: {bildunterschrift_groesse}, fill: rgb("#000000"))[\n'
-            f'        {beschriftung_esc}{quellen_zusatz}\n'
-            f'      ]'
+            f"\n  #v(1.6mm)\n"
+            f"  #align(left)[\n"
+            f"    #set par(justify: false, leading: 0.48em, first-line-indent: 0pt)\n"
+            f'    #text(size: {bildunterschrift_groesse}, fill: rgb("#000000"))[\n'
+            f"      {beschriftung_fmt}{quellen_zusatz}\n"
+            f"    ]\n"
+            f"  ]"
         )
 
     return (
-        f"\n#align(center)[\n"
+        f"\n#block(width: 100%, breakable: false, above: 1.0em, below: 1.2em)[\n"
         f'  #block(width: 100%, stroke: 0.35pt + rgb("#000000"), radius: 2pt, clip: true)[\n'
         f'    #image("{abs_pfad}", width: 100%, fit: "contain")\n'
         f"  ]{unterschrift_block}\n"
-        f"]\n#v(2.5mm)\n"
+        f"]\n"
     )
 
 
@@ -289,7 +366,7 @@ def initial_anwendbar(rohzeilen: List[str]) -> bool:
         return False
     if re.match(r"^#{1,6}\s+", rohtext):
         return False
-    if rohtext.startswith(("##", ">")):
+    if rohtext.startswith(">"):
         return False
     if re.match(r"^[=\-_*~]{3,}\s*$", rohtext):
         return False
@@ -394,6 +471,7 @@ def ueberschrift_typst_erzeugen(
     leerzeilen_davor: int,
     leerzeilen_danach: int,
     ist_markdown: bool = False,
+    hat_inhalt_davor: bool = True,
 ) -> str:
     """Erzeugt einen konsistenten Typst-Überschriftenblock entsprechend des Formats."""
     h_text = inhalt_zu_typst(ueberschrift_text) if ist_markdown or any(z in ueberschrift_text for z in ("*", "_", "`", "—", "[")) else typst_maskieren(ueberschrift_text)
@@ -405,16 +483,21 @@ def ueberschrift_typst_erzeugen(
     extra_danach = max(0, leerzeilen_danach - 1)
 
     if fmt in ("atk1", "atk2", "atk3"):
-        oben = (f"{2.8 + (leerzeilen_davor - 1) * 1.0:g}em" if leerzeilen_davor > 1 else "2.8em") if hat_abstand_davor else enger_abstand
+        oben = (f"{2.8 + (leerzeilen_davor - 1) * 1.0:g}em" if leerzeilen_davor > 1 else "2.8em") if (hat_abstand_davor or hat_inhalt_davor) else enger_abstand
         unten = (f"{2.8 + extra_danach * 1.0:g}em" if extra_danach > 0 else "2.8em") if hat_abstand_danach else enger_abstand
         zentriert = "true"
     elif fmt in ("br1", "br2", "br3"):
-        oben = (f"{2.0 + (leerzeilen_davor - 1) * 1.0:g}em" if leerzeilen_davor > 1 else "2.0em") if hat_abstand_davor else enger_abstand
-        unten = (f"{1.0 + extra_danach * 1.0:g}em" if extra_danach > 0 else "1.0em") if hat_abstand_danach else enger_abstand
+        if hat_abstand_davor:
+            oben = f"{2.0 + (leerzeilen_davor - 1) * 1.0:g}em" if leerzeilen_davor > 1 else "2.0em"
+        elif hat_inhalt_davor:
+            oben = "1.6em"
+        else:
+            oben = enger_abstand
+        unten = (f"{1.0 + extra_danach * 1.0:g}em" if extra_danach > 0 else "1.0em") if hat_abstand_danach else ("0.8em" if fmt == "br3" else enger_abstand)
         zentriert = "false"
     else:
-        oben = (f"{1.2 + (leerzeilen_davor - 1) * 1.0:g}em" if leerzeilen_davor > 1 else "1.2em") if hat_abstand_davor else enger_abstand
-        unten = "0pt" if fmt == "apa" else ((f"{1.2 + extra_danach * 1.0:g}em" if extra_danach > 0 else "1.2em") if hat_abstand_danach else enger_abstand)
+        oben = (f"{1.2 + (leerzeilen_davor - 1) * 1.0:g}em" if leerzeilen_davor > 1 else "1.2em") if (hat_abstand_davor or hat_inhalt_davor) else enger_abstand
+        unten = enger_abstand if fmt == "apa" else ((f"{1.2 + extra_danach * 1.0:g}em" if extra_danach > 0 else "1.2em") if hat_abstand_danach else enger_abstand)
         zentriert = "false" if fmt == "apa" else "true"
 
     return (
@@ -434,16 +517,42 @@ def _ist_reine_quellzeile(zeile_str: str) -> bool:
     return ist_apa_zitat(s)
 
 
-def _ist_bilddirektive(zeile: str) -> bool:
-    """Erkennt ##Pfad/zur/Bilddatei.ext im Unterschied zu einer Markdown-H2-Überschrift."""
-    if not zeile.startswith("##") or zeile.startswith("###"):
-        return False
-    ziel = zeile[2:].strip().strip("\"'")
-    if not ziel:
-        return False
-    if ziel.startswith(("file://", "/", "~/", "./", "../")) or re.match(r"^[A-Za-z]:[\\/]", ziel):
-        return True
-    return ziel.lower().endswith(BILD_ENDUNGEN)
+def bildzeile_extrahieren(zeile: str, dokument_ordner: str = "") -> Optional[Tuple[str, str]]:
+    """Erkennt eigenständige Bilddateipfade und Markdown-Bilder (ohne #-Präfix) als (pfad, alt_text)."""
+    s = zeile.strip()
+    if not s or s.startswith(("#", ">", "-", "*", "•", "|")):
+        return None
+
+    m_md_bild = re.match(r"^!\[([^\]]*)\]\(([^)\n]+)\)\s*$", s)
+    if m_md_bild:
+        alt_text = m_md_bild.group(1).strip()
+        ziel = m_md_bild.group(2).strip().strip("\"'")
+        if ziel and not re.match(r"^https?://", ziel, re.IGNORECASE):
+            if ziel.lower().endswith(BILD_ENDUNGEN) or bildpfad_aufloesen(ziel, dokument_ordner=dokument_ordner):
+                return ziel, alt_text
+        return None
+
+    ziel = s.strip("\"'").strip()
+    if not ziel or re.match(r"^https?://", ziel, re.IGNORECASE):
+        return None
+    if not ziel.lower().endswith(BILD_ENDUNGEN):
+        return None
+
+    hat_expliziten_pfad = ziel.startswith(("file://", "/", "~/", "./", "../")) or bool(re.match(r"^[A-Za-z]:[\\/]", ziel))
+    if hat_expliziten_pfad:
+        # Lange Sätze, die nur zufällig eine Dateiendung am Satzende tragen, nicht als Pfad deuten
+        if len(ziel) > 260 or any(trenner in ziel for trenner in ("? ", "! ", "; ", ". ")):
+            return None
+        return ziel, ""
+
+    # Relative Bildpfade oder einzelne Dateinamen (ohne führendes '/')
+    if bildpfad_aufloesen(ziel, dokument_ordner=dokument_ordner) is not None:
+        return ziel, ""
+
+    if len(ziel) <= 200 and not any(trenner in ziel for trenner in ("? ", "! ", "; ", ", ", ". ")):
+        if ("/" in ziel or "\\" in ziel) or (" " not in ziel):
+            return ziel, ""
+    return None
 
 
 def textkoerper_zu_typst(
@@ -545,7 +654,7 @@ def textkoerper_zu_typst(
         if ist_tabelle and aktuelle_zeilen and not any("|" in cl for cl in aktuelle_zeilen):
             _absatz_abschliessen()
 
-        ist_bild = _ist_bilddirektive(s)
+        ist_bild = bildzeile_extrahieren(s, dokument_ordner=dokument_ordner) is not None
         ist_isolierter_kandidat = not ist_eingerueckt and ist_einzelner_satz(s) and len(s) <= 250
 
         if ist_bild or s.startswith(">") or ist_md_ueberschrift or ist_isolierter_kandidat:
@@ -574,9 +683,14 @@ def textkoerper_zu_typst(
             leerzeilen_zaehler = 0
             continue
 
-        if ist_eingerueckt and aktuelle_zeilen:
+        vorige_lang_mit_satzende = bool(
+            aktuelle_zeilen
+            and len(aktuelle_zeilen[-1].strip()) >= 120
+            and re.search(r'[.!?]["\'»”\)]*$', aktuelle_zeilen[-1].strip())
+        )
+        if (ist_eingerueckt or vorige_lang_mit_satzende) and aktuelle_zeilen:
             _absatz_abschliessen()
-            aktueller_einzug = True
+            aktueller_einzug = ist_eingerueckt
 
         if not aktuelle_zeilen:
             aktueller_einzug = ist_eingerueckt
@@ -593,8 +707,11 @@ def textkoerper_zu_typst(
     im_literaturverzeichnis = False
     letztes_war_fliesstext = False
     letztes_war_ueberschrift = False
+    zu_ueberspringen = set()
 
     for i, p_info in enumerate(absaetze):
+        if i in zu_ueberspringen:
+            continue
         para = str(p_info["text"])
         hat_einzug = bool(p_info["has_indent"])
         leer_davor = int(p_info.get("blank_lines_before", 0))  # type: ignore[arg-type]
@@ -632,12 +749,26 @@ def textkoerper_zu_typst(
                 letztes_war_fliesstext = False
                 continue
 
-        # 3. Inline-Abbildung (##Pfad/zur/Datei)
-        if einzeilig and _ist_bilddirektive(erste_zeile):
-            ziel_roh = erste_zeile[2:].strip()
+        # 3. Inline-Abbildung (direkter Dateipfad oder ![Alt](Pfad)) samt optionaler Bildunterschrift darunter
+        bild_treffer = bildzeile_extrahieren(erste_zeile, dokument_ordner=dokument_ordner) if einzeilig else None
+        if bild_treffer is not None:
+            ziel_roh, alt_text = bild_treffer
             aufgeloest = bildpfad_aufloesen(ziel_roh, dokument_ordner=dokument_ordner)
+            unterschrift_text = alt_text
+            if i + 1 < len(absaetze):
+                naechster_p = absaetze[i + 1]
+                naechstes_leer = int(naechster_p.get("blank_lines_before", 0))  # type: ignore[arg-type]
+                naechster_text = str(naechster_p["text"])
+                if ist_bildunterschrift_kandidat(naechster_text, naechstes_leer, dokument_ordner=dokument_ordner):
+                    unterschrift_text = " ".join(z.strip() for z in naechster_text.splitlines()).strip()
+                    zu_ueberspringen.add(i + 1)
+
             if aufgeloest:
-                fig_code = abbildung_typst(aufgeloest, bildunterschrift_groesse=bildunterschrift_groesse)
+                fig_code = abbildung_typst(
+                    aufgeloest,
+                    beschriftung=unterschrift_text,
+                    bildunterschrift_groesse=bildunterschrift_groesse,
+                )
                 typst_elemente.append(f"{abstand_oben}{fig_code}")
             else:
                 drucke_warnung(f"Bilddatei nicht gefunden und übersprungen: {ziel_roh}")
@@ -705,7 +836,7 @@ def textkoerper_zu_typst(
             not hat_einzug
             and not erste_zeile.startswith(("\t", "  "))
             and not p_info.get("is_separator")
-            and not erste_zeile.startswith(("##", ">", "-", "*", "•"))
+            and not erste_zeile.startswith((">", "-", "*", "•"))
             and not ist_num_listenpunkt
             and not ist_apa_zitat(flachtext)
             and not im_literaturverzeichnis
@@ -726,6 +857,7 @@ def textkoerper_zu_typst(
                     leerzeilen_davor=leer_davor,
                     leerzeilen_danach=leer_danach,
                     ist_markdown=bool(m_md_kopf),
+                    hat_inhalt_davor=bool(typst_elemente),
                 )
             )
             letztes_war_ueberschrift = True
