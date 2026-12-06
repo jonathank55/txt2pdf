@@ -33,6 +33,7 @@ from .textanalyse import (
     titel_stimmt_ueberein,
     titel_und_autor_aus_dateiname,
     titel_und_autor_bereinigen,
+    unterstriche_in_titel_ersetzen,
 )
 from .uebersetzung import text_uebersetzen, textzeilen_uebersetzen
 from .zitate import literaturverzeichnis_typst
@@ -396,6 +397,7 @@ def _inhalt_und_quellen_vorbereiten(
 ) -> Tuple[str, str, Optional[str], Optional[str], List[str], List[str], Optional[str], bool, bool, str, str]:
     """Bereitet Textkörper, bereinigte Metadaten, URLs, Quellen und Rohtext gemeinsam für Standard und APA auf."""
     datei_titel, datei_autor = titel_und_autor_aus_dateiname(basisname)
+    vorgabe_titel = titel or datei_titel or unterstriche_in_titel_ersetzen(basisname)
     ist_rtf = abs_eingabe.lower().endswith((".rtf", ".rtfd"))
     rohtext = ""
 
@@ -411,7 +413,7 @@ def _inhalt_und_quellen_vorbereiten(
             hat_einzuege,
         ) = rtf_zu_typst(
             abs_eingabe,
-            erwarteter_titel=titel or datei_titel or basisname,
+            erwarteter_titel=vorgabe_titel,
             erwarteter_autor=autor or datei_autor or standard_autor,
             erwartetes_datum=datum or standard_datum,
             bilder=bilder,
@@ -424,7 +426,7 @@ def _inhalt_und_quellen_vorbereiten(
             ueberschrift_schrift=ueberschrift_schrift,
             literatur_aus=literatur_aus,
         )
-        roh_titel = titel or datei_titel or basisname
+        roh_titel = vorgabe_titel
         ziel_autor = autor or datei_autor or gefundener_autor or standard_autor
         dok_datum = datum or gefundenes_datum or standard_datum
         dok_titel, dok_autor = titel_und_autor_bereinigen(roh_titel, ziel_autor, ersatz_autor=datei_autor)
@@ -434,15 +436,14 @@ def _inhalt_und_quellen_vorbereiten(
             rohtext = f.read()
 
         dok_ordner = os.path.dirname(abs_eingabe)
-        bekannter_titel = titel or datei_titel or basisname
         gefundener_titel, gefundener_autor, gefundenes_datum, koerper_zeilen = metadatenvorspann_trennen(
             rohtext,
             standard_autor=autor,
             standard_datum=datum,
-            bekannter_titel=bekannter_titel,
+            bekannter_titel=vorgabe_titel,
         )
 
-        roh_titel = titel or datei_titel or basisname
+        roh_titel = vorgabe_titel
         ziel_autor = autor or datei_autor or gefundener_autor or standard_autor
         dok_datum = datum or gefundenes_datum or standard_datum
         dok_titel, dok_autor = titel_und_autor_bereinigen(roh_titel, ziel_autor, ersatz_autor=datei_autor)

@@ -42,8 +42,10 @@ from module.textanalyse import (
     sprachcode_fuer_typst,
     sprache_aus_dateiname,
     sprache_erkennen,
+    titel_stimmt_ueberein,
     titel_und_autor_aus_dateiname,
     titel_und_autor_bereinigen,
+    unterstriche_in_titel_ersetzen,
 )
 from module.typst_ausfuehrung import typst_kompilieren
 
@@ -126,6 +128,18 @@ class TestTextanalyse(unittest.TestCase):
         )
         self.assertEqual(autor, "Max Mustermann")
         self.assertEqual(titel, "Künstliche Intelligenz im Alltag")
+
+    def test_unterstriche_im_dateinamen_als_titel_durch_leerzeichen_ersetzt(self):
+        self.assertEqual(unterstriche_in_titel_ersetzen("Mein_Toller_Aufsatz"), "Mein Toller Aufsatz")
+        titel, autor = titel_und_autor_aus_dateiname("Gift_im_Milchzahn_-_Jonathan_Klatchko_(EN)")
+        self.assertEqual(titel, "Gift im Milchzahn")
+        self.assertEqual(autor, "Jonathan Klatchko")
+
+        titel2, autor2 = titel_und_autor_aus_dateiname("Max_Mustermann_-_KI_im_Alltag_-_Langversion")
+        self.assertEqual(titel2, "KI im Alltag")
+        self.assertEqual(autor2, "Max Mustermann")
+
+        self.assertTrue(titel_stimmt_ueberein("# Design_Rationale", "Design Rationale"))
 
     def test_titel_und_autor_bereinigen_entfernt_vertauschung_und_doppelung(self):
         titel, autor = titel_und_autor_bereinigen(
@@ -830,6 +844,41 @@ class TestSchriftartenUndOfflineTypst(unittest.TestCase):
                     pfad = os.path.join(ziel_ordner, unterordner, dateiname)
                     self.assertTrue(os.path.isfile(pfad), f"Automatisch installierte Schrift fehlt: {pfad}")
                     self.assertGreaterEqual(os.path.getsize(pfad), 1000)
+
+    def test_unterstriche_in_dateititel_werden_durch_leerzeichen_ersetzt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            txt_pfad = os.path.join(tmp, "Design_Rationale.txt")
+            with open(txt_pfad, "w", encoding="utf-8") as f:
+                f.write("# Design Rationale\n\nDies ist ein kurzer Testabsatz.\n")
+
+            src_br2 = standard_typst_erzeugen(txt_pfad, "br2")
+            self.assertIn("[Design Rationale]", src_br2)
+            self.assertNotIn("Design_Rationale", src_br2)
+            self.assertNotIn("render_section_heading([Design Rationale]", src_br2)
+
+            src_apa = apa_typst_erzeugen(txt_pfad)
+            self.assertIn("[Design Rationale]", src_apa)
+            self.assertNotIn("Design_Rationale", src_apa)
+
+            txt_mit_autor = os.path.join(tmp, "Mein_Aufsatz_-_Max_Mustermann.txt")
+            with open(txt_mit_autor, "w", encoding="utf-8") as f:
+                f.write("Erster Absatz ohne separaten Titel.\n")
+            src_autor = standard_typst_erzeugen(txt_mit_autor, "br3")
+            self.assertIn("[Mein Aufsatz]", src_autor)
+            self.assertIn("Max Mustermann", src_autor)
+            self.assertNotIn("Mein_Aufsatz", src_autor)
+
+            rtf_pfad = os.path.join(tmp, "Mein_RTF_Bericht.rtf")
+            with open(rtf_pfad, "w", encoding="utf-8") as f:
+                f.write(r"{\rtf1\ansi {\pard Mein Bericht\par}{\pard Inhaltstext.\par}}")
+            src_rtf = standard_typst_erzeugen(rtf_pfad, "br2")
+            self.assertIn("[Mein RTF Bericht]", src_rtf)
+            self.assertNotIn("Mein_RTF_Bericht", src_rtf)
+
+            pdf_pfad = os.path.join(tmp, "Design_Rationale.pdf")
+            erfolg = datei_umwandeln(txt_pfad, ausgabepfad=pdf_pfad, format_vorgabe="br2", literatur_aus=True)
+            self.assertTrue(erfolg)
+            self.assertTrue(os.path.isfile(pdf_pfad))
 
 
 if __name__ == "__main__":

@@ -25,7 +25,7 @@ from .schriftarten import (
     AUTOR_AKZENT_SCHRIFT,
     initial_schriftart_aufloesen,
 )
-from .textanalyse import ist_apa_zitat, ist_autorenname, titel_und_autor_bereinigen
+from .textanalyse import ist_apa_zitat, ist_autorenname, titel_stimmt_ueberein, titel_und_autor_bereinigen
 
 
 _IGNORIERTE_ZIELE = {
@@ -533,11 +533,10 @@ def rtf_zu_typst(
     gefundenes_datum = leser.dok_datum or erwartetes_datum
 
     titel_idx: Optional[int] = None
-    titel_kandidaten = [t.lower().strip() for t in (erwarteter_titel, gefundener_titel) if t]
+    titel_kandidaten = [t.strip() for t in (erwarteter_titel, gefundener_titel) if t]
     for idx, p in enumerate(absaetze[:4]):
         p_klartext = str(p["plain"]).strip()
-        p_klein = p_klartext.lower()
-        if any(p_klein == c for c in titel_kandidaten):
+        if any(titel_stimmt_ueberein(p_klartext, c) for c in titel_kandidaten):
             titel_idx = idx
             if not gefundener_titel:
                 gefundener_titel = p_klartext

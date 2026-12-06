@@ -135,6 +135,14 @@ def ist_autorenname(kandidat: str) -> bool:
     return True
 
 
+def unterstriche_in_titel_ersetzen(text: str) -> str:
+    """Ersetzt Unterstriche in einem Dateinamenstitel durch Leerzeichen."""
+    if not text:
+        return ""
+    sauber = re.sub(r"\s+", " ", text.replace("_", " ")).strip()
+    return sauber or text.strip()
+
+
 def titel_und_autor_aus_dateiname(basisname: str) -> Tuple[Optional[str], Optional[str]]:
     """Extrahiert Titel und Autor aus einem Dateinamen und ignoriert Sprach-/Versionsanhänge."""
     dok_praefixe = {
@@ -142,7 +150,8 @@ def titel_und_autor_aus_dateiname(basisname: str) -> Tuple[Optional[str], Option
         "dokument", "paper", "report", "draft", "article", "kolumne", "kommentar", "manuskript",
     }
 
-    kernname, _ = _sprach_und_versions_anhaenge_abspalten(basisname)
+    sauber_basis = unterstriche_in_titel_ersetzen(basisname)
+    kernname, _ = _sprach_und_versions_anhaenge_abspalten(sauber_basis)
 
     # 1. Explizite Trennung: Titel von/by Autor
     m = re.search(r"^(.*?)\s*(?:,\s*)?\b(?:von|by|autor|author)\b\s*(.+)$", kernname, re.IGNORECASE)
@@ -185,9 +194,14 @@ def titel_stimmt_ueberein(kandidat: str, ziel: str) -> bool:
     """Prüft, ob zwei Titel nach Normalisierung übereinstimmen."""
     if not kandidat or not ziel:
         return False
-    c_sauber = re.sub(r"^[#\s:|\-]+", "", unicodedata.normalize("NFC", kandidat)).strip().lower()
-    z_sauber = re.sub(r"^[#\s:|\-]+", "", unicodedata.normalize("NFC", ziel)).strip().lower()
-    return c_sauber == z_sauber
+
+    def _normieren(wert: str) -> str:
+        ohne_praefix = re.sub(r"^[#\s:|\-]+", "", unicodedata.normalize("NFC", wert))
+        return unterstriche_in_titel_ersetzen(ohne_praefix).lower()
+
+    c_sauber = _normieren(kandidat)
+    z_sauber = _normieren(ziel)
+    return bool(c_sauber) and c_sauber == z_sauber
 
 
 def titel_und_autor_bereinigen(
