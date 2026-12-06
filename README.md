@@ -41,7 +41,7 @@ txt2pdf [OPTIONEN] DATEI
 
 | Kürzel | Beschreibung |
 | :--- | :--- |
-| `br2` | 2 Spalten, PT Serif, 10pt, Berichtsformat (Standard) |
+| `br2` | 2 Spalten, PT Serif, 12pt, Berichtsformat (Standard) |
 | `br3` | 2 Spalten, Liberation Serif, 10pt, Flattersatz, keine Silbentrennung |
 | `atk2` | 3 Spalten, Faustina, 9pt, ohne Titellinie |
 | `atk1` | 3 Spalten, EB Garamond, 10pt, mit Titellinie |

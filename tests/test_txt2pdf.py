@@ -598,9 +598,11 @@ class TestSchriftartenUndOfflineTypst(unittest.TestCase):
             self.assertTrue(ok)
             self.assertTrue(os.path.isfile(pdf_pfad))
 
-            # Prüfe zusätzlich, dass ohne -f das Standardformat br2 verwendet wird.
+            # Prüfe zusätzlich, dass ohne -f das Standardformat br2 (12pt) verwendet wird.
+            self.assertEqual(FORMAT_PROFILE["br2"]["schriftgroesse_pt"], 12.0)
             typst_standard = standard_typst_erzeugen(txt_pfad, STANDARD_FORMAT)
             self.assertIn('"PT Serif"', typst_standard)
+            self.assertIn("size: 12pt,", typst_standard)
 
             if shutil.which("pdftotext"):
                 erg = subprocess.run(

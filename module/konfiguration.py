@@ -111,11 +111,11 @@ FORMAT_PROFILE: Dict[str, Dict[str, object]] = {
     },
     "br2": {
         "name": "br2",
-        "beschreibung": "2 Spalten, PT Serif, 10pt, Berichtsformat (Standard)",
+        "beschreibung": "2 Spalten, PT Serif, 12pt, Berichtsformat (Standard)",
         "spalten": 2,
         "initial": False,
         "spaltensteg": "6.0mm",
-        "schriftgroesse_pt": 10.0,
+        "schriftgroesse_pt": 12.0,
         "zeilenabstand": "0.55em",
         "standard_raender": "g",
         "blocksatz": True,
