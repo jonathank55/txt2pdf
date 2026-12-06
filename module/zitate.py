@@ -12,7 +12,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from .konfiguration import BIBLIOGRAFIE_WOERTER_MUSTER, STANDARD_FORMAT, ZITATE_CACHE_DATEI
+from .konfiguration import (
+    BIBLIOGRAFIE_WOERTER_MUSTER,
+    STANDARD_FORMAT,
+    TYPST_BLOCKSATZ_LIMITS,
+    ZITATE_CACHE_DATEI,
+)
 from .markdown_typst import (
     typst_maskieren,
     typst_zeichenkette_maskieren,
@@ -1080,7 +1085,7 @@ def literaturverzeichnis_typst(
     trennlinie_anzeigen: bool = True,
     titel_schrift: Optional[str] = None,
     fmt: str = STANDARD_FORMAT,
-    blocksatz: bool = False,
+    blocksatz: bool = True,
     silbentrennung: bool = True,
 ) -> str:
     """Erstellt das alphabetisch sortierte APA-7-Literaturverzeichnis in Typst (parallel aufgelöst)."""
@@ -1184,18 +1189,27 @@ def literaturverzeichnis_typst(
     trennung_direktive = "true" if silbentrennung else "false"
     blocksatz_direktive = "true" if blocksatz else "false"
     zeilenumbruch_direktive = "optimized" if blocksatz else "simple"
+    wortabstand_grenzen = (
+        f"\n  {TYPST_BLOCKSATZ_LIMITS},"
+        if blocksatz
+        else ""
+    )
 
     return f"""
 {kopf}
 
 #show link: set text(fill: rgb("#0b57d0"))
+#show link: it => {{
+  show ".": "." + sym.zws
+  it
+}}
 #set text(font: {schrift_angabe}, size: {schriftgroesse}, hyphenate: {trennung_direktive})
 #set par(
   hanging-indent: {par_haengend},
   first-line-indent: 0pt,
   leading: {zeilenabstand},
   spacing: {zeilenabstand},
-  justify: {blocksatz_direktive},
+  justify: {blocksatz_direktive},{wortabstand_grenzen}
   linebreaks: "{zeilenumbruch_direktive}"
 )
 

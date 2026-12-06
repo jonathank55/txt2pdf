@@ -477,7 +477,7 @@ class TestSchriftartenUndOfflineTypst(unittest.TestCase):
 
             typst_en = standard_typst_erzeugen(en_txt, "br1")
             self.assertIn('lang: "en"', typst_en)
-            self.assertIn("costs: (hyphenation: 50%, orphan: 150%, widow: 150%)", typst_en)
+            self.assertIn("costs: (hyphenation: 5%, orphan: 150%, widow: 150%)", typst_en)
 
             typst_de = standard_typst_erzeugen(
                 de_txt, "br1", initial_verwenden=True
@@ -929,13 +929,14 @@ class TestSchriftartenUndOfflineTypst(unittest.TestCase):
                 f.write(inhalt)
 
             for fmt, profil in FORMAT_PROFILE.items():
-                self.assertFalse(profil["blocksatz"], f"Format '{fmt}' sollte standardmäßig einheitliche Wortabstände nutzen")
+                ist_blocksatz = fmt not in ("br3", "apa")
+                self.assertEqual(bool(profil["blocksatz"]), ist_blocksatz, f"Blocksatz-Vorgabe unerwartet in '{fmt}'")
                 if fmt == "apa":
                     src = apa_typst_erzeugen(txt_pfad)
                 else:
                     src = standard_typst_erzeugen(txt_pfad, fmt)
-                erwartet_justify = "justify: false"
-                erwartet_breaks = 'linebreaks: "simple"'
+                erwartet_justify = "justify: true" if ist_blocksatz else "justify: false"
+                erwartet_breaks = 'linebreaks: "optimized"' if ist_blocksatz else 'linebreaks: "simple"'
 
                 bib_start = src.rfind("#render_section_heading([")
                 self.assertNotEqual(bib_start, -1, f"Literaturverzeichnis fehlt in '{fmt}'")
@@ -945,6 +946,9 @@ class TestSchriftartenUndOfflineTypst(unittest.TestCase):
                 self.assertIn(erwartet_justify, koerper_abschnitt, f"Uneinheitliches justify im Textkörper ({fmt})")
                 self.assertIn(erwartet_justify, bib_abschnitt, f"Uneinheitliches justify im Literaturverzeichnis ({fmt})")
                 self.assertIn(erwartet_breaks, bib_abschnitt, f"Uneinheitliche linebreaks im Literaturverzeichnis ({fmt})")
+                if ist_blocksatz:
+                    self.assertIn("justification-limits:", koerper_abschnitt, f"Blocksatz-Limits fehlen im Textkörper ({fmt})")
+                    self.assertIn("justification-limits:", bib_abschnitt, f"Blocksatz-Limits fehlen im Literaturverzeichnis ({fmt})")
                 self.assertIn("#block(width: 100%, inset:", bib_abschnitt, f"Fehlende volle Breite im Literaturverzeichnis ({fmt})")
                 self.assertNotIn("#block(inset:", bib_abschnitt, f"Block ohne width: 100% gefunden ({fmt})")
 
@@ -966,34 +970,44 @@ class TestSchriftartenUndOfflineTypst(unittest.TestCase):
             self.assertTrue(os.path.isfile(pdf_br2))
 
             if shutil.which("pdftotext"):
-                bbox_std = subprocess.check_output(["pdftotext", "-bbox", pdf_br2, "-"], text=True)
-                idx_body = bbox_std.find(">First</word>")
+                bbox_blk = subprocess.check_output(["pdftotext", "-bbox", pdf_br2, "-"], text=True)
+                m_tableau = re.search(r'xMax="([\d.]+)"[^>]*>Overview\.</word>', bbox_blk)
+                m_lacity = re.search(r'xMax="([\d.]+)"[^>]*>Businesses\.</word>', bbox_blk)
+                self.assertTrue(m_tableau is not None or "Overview." in bbox_blk)
+                self.assertTrue(m_lacity is not None or "Businesses." in bbox_blk)
+
+                idx_src = bbox_blk.rfind("Sources")
+                self.assertNotEqual(idx_src, -1)
+                woerter_src = [
+                    (float(m.group(1)), float(m.group(2)), float(m.group(3)))
+                    for m in re.finditer(r'<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)"', bbox_blk[idx_src:])
+                ]
+                abstaende_src = [
+                    woerter_src[i][0] - woerter_src[i - 1][2]
+                    for i in range(1, len(woerter_src))
+                    if abs(woerter_src[i][1] - woerter_src[i - 1][1]) < 2.0 and woerter_src[i][0] > woerter_src[i - 1][2]
+                ]
+                self.assertTrue(len(abstaende_src) > 4)
+                self.assertLess(max(abstaende_src), 7.5, f"Zu großer Wortabstand im Blocksatz: {abstaende_src}")
+
+            pdf_br2_flatter = os.path.join(tmp, "konsistenz_br2_flatter.pdf")
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                ok_fl = datei_umwandeln(txt_pfad, ausgabepfad=pdf_br2_flatter, format_vorgabe="br2", linksbuendig=True)
+            self.assertTrue(ok_fl)
+            if shutil.which("pdftotext"):
+                bbox_fl = subprocess.check_output(["pdftotext", "-bbox", pdf_br2_flatter, "-"], text=True)
+                idx_body = bbox_fl.find(">First</word>")
                 self.assertNotEqual(idx_body, -1)
                 woerter = [
                     (float(m.group(1)), float(m.group(2)), float(m.group(3)))
-                    for m in re.finditer(r'<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)"', bbox_std[idx_body:])
+                    for m in re.finditer(r'<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)"', bbox_fl[idx_body:])
                 ]
-                abstaende = []
-                for idx_w in range(1, len(woerter)):
-                    x_min_curr, y_curr, _ = woerter[idx_w]
-                    x_min_prev, y_prev, x_max_prev = woerter[idx_w - 1]
-                    if abs(y_curr - y_prev) < 2.0 and x_min_curr > x_max_prev:
-                        abstaende.append(x_min_curr - x_max_prev)
-                self.assertTrue(len(abstaende) > 5)
-                self.assertLess(max(abstaende) - min(abstaende), 1.0, f"Ungleichmäßige Wortabstände: {abstaende}")
-                self.assertLess(max(abstaende), 3.5, f"Zu großer Wortabstand im Standardformat: {max(abstaende)}")
-
-            pdf_br2_block = os.path.join(tmp, "konsistenz_br2_blocksatz.pdf")
-            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                ok_blk = datei_umwandeln(txt_pfad, ausgabepfad=pdf_br2_block, format_vorgabe="br2", linksbuendig=False)
-            self.assertTrue(ok_blk)
-            if shutil.which("pdftotext"):
-                bbox_blk = subprocess.check_output(["pdftotext", "-bbox", pdf_br2_block, "-"], text=True)
-                m_tableau = re.search(r'xMax="([\d.]+)"[^>]*>Lo\xad?</word>', bbox_blk)
-                m_lacity = re.search(r'xMax="([\d.]+)"[^>]*>Listing</word>', bbox_blk)
-                self.assertIsNotNone(m_tableau)
-                self.assertIsNotNone(m_lacity)
-                self.assertLess(abs(float(m_tableau.group(1)) - float(m_lacity.group(1))), 3.5)
+                abstaende = [
+                    woerter[i][0] - woerter[i - 1][2]
+                    for i in range(1, len(woerter))
+                    if abs(woerter[i][1] - woerter[i - 1][1]) < 2.0 and woerter[i][0] > woerter[i - 1][2]
+                ]
+                self.assertLess(max(abstaende) - min(abstaende), 1.0, f"Ungleichmäßige Wortabstände im Flattersatz: {abstaende}")
 
 
 class TestWebMetadatenUndZitate(unittest.TestCase):

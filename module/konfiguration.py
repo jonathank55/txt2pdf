@@ -41,6 +41,9 @@ BILD_ENDUNGEN: Tuple[str, ...] = (
 TEXT_ENDUNGEN: Tuple[str, ...] = (".txt", ".md", ".rtf", ".rtfd")
 
 STANDARD_FORMAT = "br2"
+TYPST_BLOCKSATZ_LIMITS = (
+    "justification-limits: (spacing: (min: 90%, max: 110%), tracking: (min: -0.025em, max: 0.07em))"
+)
 
 FORMAT_ALIASE: Dict[str, str] = {
     "br3": "br3",
@@ -82,7 +85,7 @@ FORMAT_PROFILE: Dict[str, Dict[str, object]] = {
         "schriftgroesse_pt": 9.0,
         "zeilenabstand": "0.55em",
         "standard_raender": "m",
-        "blocksatz": False,
+        "blocksatz": True,
         "silbentrennung": True,
     },
     "atk1": {
@@ -94,7 +97,7 @@ FORMAT_PROFILE: Dict[str, Dict[str, object]] = {
         "schriftgroesse_pt": 10.0,
         "zeilenabstand": "0.55em",
         "standard_raender": "m",
-        "blocksatz": False,
+        "blocksatz": True,
         "silbentrennung": True,
     },
     "atk3": {
@@ -106,7 +109,7 @@ FORMAT_PROFILE: Dict[str, Dict[str, object]] = {
         "schriftgroesse_pt": 10.0,
         "zeilenabstand": "0.55em",
         "standard_raender": "r",
-        "blocksatz": False,
+        "blocksatz": True,
         "silbentrennung": True,
     },
     "br2": {
@@ -118,7 +121,7 @@ FORMAT_PROFILE: Dict[str, Dict[str, object]] = {
         "schriftgroesse_pt": 12.0,
         "zeilenabstand": "0.55em",
         "standard_raender": "g",
-        "blocksatz": False,
+        "blocksatz": True,
         "silbentrennung": True,
     },
     "br1": {
@@ -130,7 +133,7 @@ FORMAT_PROFILE: Dict[str, Dict[str, object]] = {
         "schriftgroesse_pt": 10.0,
         "zeilenabstand": "0.55em",
         "standard_raender": "r",
-        "blocksatz": False,
+        "blocksatz": True,
         "silbentrennung": True,
     },
     "apa": {

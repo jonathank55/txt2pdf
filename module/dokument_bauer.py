@@ -11,6 +11,7 @@ from .konfiguration import (
     RAND_ALIASE,
     RAND_VORGABEN,
     STANDARD_FORMAT,
+    TYPST_BLOCKSATZ_LIMITS,
 )
 from .markdown_typst import (
     textkoerper_zu_typst,
@@ -741,7 +742,7 @@ def standard_typst_erzeugen(
     end_bib_titel = bib_ueberschrift or standard_bib_titel
     bib_titelgroesse = end_schriftgroesse if fmt == "br3" else f"{basis_pt + 4.0:g}pt"
 
-    end_blocksatz = bool(profil.get("blocksatz", False)) if linksbuendig is None else (not linksbuendig)
+    end_blocksatz = bool(profil.get("blocksatz", True)) if linksbuendig is None else (not linksbuendig)
     end_silbentrennung = bool(profil.get("silbentrennung", True)) if silbentrennung is None else bool(silbentrennung)
 
     literatur_typst = "" if literatur_aus else literaturverzeichnis_typst(
@@ -777,8 +778,13 @@ def standard_typst_erzeugen(
     blocksatz_direktive = "true" if end_blocksatz else "false"
     trennung_direktive = "true" if end_silbentrennung else "false"
     zeilenumbruch_direktive = "optimized" if end_blocksatz else "simple"
+    wortabstand_grenzen = (
+        f"\n  {TYPST_BLOCKSATZ_LIMITS},"
+        if end_blocksatz
+        else ""
+    )
     kosten_direktive = (
-        "(hyphenation: 50%, orphan: 150%, widow: 150%)"
+        "(hyphenation: 5%, orphan: 150%, widow: 150%)"
         if end_silbentrennung
         else "(orphan: 150%, widow: 150%)"
     )
@@ -787,6 +793,10 @@ def standard_typst_erzeugen(
     return f"""#import "@preview/droplet:0.3.1": dropcap
 
 #show link: set text(fill: rgb("#0b57d0"))
+#show link: it => {{
+  show ".": "." + sym.zws
+  it
+}}
 #show "_": "_" + sym.zws
 #show "/": "/" + sym.zws
 
@@ -816,7 +826,7 @@ def standard_typst_erzeugen(
 )
 
 #set par(
-  justify: {blocksatz_direktive},
+  justify: {blocksatz_direktive},{wortabstand_grenzen}
   leading: {end_abstand},
   spacing: {end_abstand},
   first-line-indent: 0pt,
