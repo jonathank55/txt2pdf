@@ -769,7 +769,6 @@ def standard_typst_erzeugen(
         if end_silbentrennung
         else "(orphan: 150%, widow: 150%)"
     )
-    absatz_abstand = "0.65em" if fmt == "br3" else end_abstand
     makro_block = _abschnitt_ueberschrift_makro(end_schriftgroesse, end_abstand)
 
     return f"""#import "@preview/droplet:0.3.1": dropcap
@@ -806,7 +805,7 @@ def standard_typst_erzeugen(
 #set par(
   justify: {blocksatz_direktive},
   leading: {end_abstand},
-  spacing: {absatz_abstand},
+  spacing: {end_abstand},
   first-line-indent: 0pt,
   linebreaks: "{zeilenumbruch_direktive}"
 )

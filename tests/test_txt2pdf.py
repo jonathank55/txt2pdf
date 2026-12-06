@@ -670,6 +670,40 @@ class TestSchriftartenUndOfflineTypst(unittest.TestCase):
             self.assertEqual(rtf_bib, [])
             self.assertIn('#link("https://example.org/rtf-link")[', rtf_typst)
 
+    def test_br3_absatzabstaende_und_einzuege_inkl_literaturverzeichnis(self):
+        text_leerzeilen = (
+            "Erster Absatz ohne Einzug mit ausreichend Text für einen Testabsatz.\n\n"
+            "Zweiter Absatz nach einer Leerzeile muss einen sichtbaren Abstand erhalten.\n\n"
+            "Quellen\n\n"
+            "Müller, A. (2023). Klimawandel in Europa. Berlin: Wissenschaftsverlag.\n"
+            "Schmidt, B. (2024). Umweltpolitik im Wandel. München: Praxisverlag.\n"
+        )
+        text_einzuege = (
+            "  Erster eingerückter Absatz ohne Leerzeile davor.\n"
+            "  Zweiter eingerückter Absatz folgt direkt ohne Leerzeile.\n\n"
+            "Quellen\n\n"
+            "Müller, A. (2023). Klimawandel in Europa. Berlin: Wissenschaftsverlag.\n"
+            "Schmidt, B. (2024). Umweltpolitik im Wandel. München: Praxisverlag.\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            p_abstand = os.path.join(tmp, "abstand.txt")
+            p_einzug = os.path.join(tmp, "einzug.txt")
+            with open(p_abstand, "w", encoding="utf-8") as f:
+                f.write(text_leerzeilen)
+            with open(p_einzug, "w", encoding="utf-8") as f:
+                f.write(text_einzuege)
+
+            typst_abstand = standard_typst_erzeugen(p_abstand, "br3")
+            self.assertIn("#v(0.8em)", typst_abstand)
+            self.assertIn("bottom: 3.5mm", typst_abstand)
+            self.assertIn("hanging-indent: 6mm", typst_abstand)
+            self.assertNotIn("#h(3.8mm)", typst_abstand)
+
+            typst_einzug = standard_typst_erzeugen(p_einzug, "br3")
+            self.assertIn("#h(3.8mm)", typst_einzug)
+            self.assertIn("bottom: 0pt", typst_einzug)
+            self.assertIn("hanging-indent: 0pt", typst_einzug)
+
     def test_automatische_schriftinstallation_laedt_fehlende_schriften(self):
         with tempfile.TemporaryDirectory() as tmp:
             ziel_ordner = os.path.join(tmp, "Schriftarten")

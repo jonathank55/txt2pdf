@@ -413,8 +413,8 @@ def ueberschrift_typst_erzeugen(
         unten = (f"{1.0 + extra_danach * 1.0:g}em" if extra_danach > 0 else "1.0em") if hat_abstand_danach else enger_abstand
         zentriert = "false"
     elif fmt == "br3":
-        oben = (f"{1.2 + (leerzeilen_davor - 1) * 1.0:g}em" if leerzeilen_davor > 1 else "1.2em") if hat_abstand_davor else enger_abstand
-        unten = (f"{0.45 + extra_danach * 1.0:g}em" if extra_danach > 0 else "0.45em") if hat_abstand_danach else "0.45em"
+        oben = (f"{1.8 + (leerzeilen_davor - 1) * 1.0:g}em" if leerzeilen_davor > 1 else "1.8em") if hat_abstand_davor else enger_abstand
+        unten = (f"{0.55 + extra_danach * 1.0:g}em" if extra_danach > 0 else "0.55em") if hat_abstand_danach else "0.55em"
         zentriert = "false"
     else:
         oben = (f"{1.2 + (leerzeilen_davor - 1) * 1.0:g}em" if leerzeilen_davor > 1 else "1.2em") if hat_abstand_davor else enger_abstand
@@ -612,10 +612,7 @@ def textkoerper_zu_typst(
             abstand_oben = ""
             letztes_war_ueberschrift = False
         elif leer_davor > 0 and typst_elemente:
-            if fmt == "br3":
-                abstand_oben = f"#v({(leer_davor - 1) * 1.0:g}em)\n" if leer_davor > 1 else ""
-            else:
-                abstand_oben = f"#v({0.8 + (leer_davor - 1) * 1.0:g}em)\n"
+            abstand_oben = f"#v({0.8 + (leer_davor - 1) * 1.0:g}em)\n"
         else:
             abstand_oben = ""
 
