@@ -4,7 +4,7 @@ Plattformunabhängiges Kommandozeilenwerkzeug zur typografischen Umwandlung von 
 
 ## Besonderheiten
 
-- **Keine Systemschriften nötig**: 34 quelloffene Schriftfamilien liegen direkt im Verzeichnis `Schriftarten/` im Programmordner und werden automatisch über `--font-path` eingebunden (inklusive quellenoffener Alternativen für klassische Verlagsschriften wie *Times New Roman*, *Garamond*, *Bodoni*, *Didot*, *Futura*, *Gill Sans*, *Optima*, *Baskerville* oder *Helvetica Neue*).
+- **Keine Systemschriften nötig**: 35 quelloffene Schriftfamilien liegen direkt im Verzeichnis `Schriftarten/` im Programmordner und werden automatisch über `--font-path` eingebunden (inklusive quellenoffener Alternativen für klassische Verlagsschriften wie *Times New Roman*, *Garamond*, *Bodoni*, *Didot*, *Futura*, *Gill Sans*, *Optima*, *Baskerville* oder *Helvetica Neue*). Fehlende Schriftdateien werden beim Programmstart sowie bei der Installation automatisch nachgeladen.
 - **Offline-fähig**: Das Typst-Paket `@preview/droplet:0.3.1` für Großinitiale liegt direkt unter `pakete/` bei.
 - **Sauberer Modulaufbau**: Strikte Trennung in `module/` (Befehlszeile, Schriftarten, Textanalyse, Markdown/Typst, RTF-Leser, Zitate, Übersetzung, Dokumentaufbau und Typst-Ausführung) sowie eigene Unit- und Integrationsprüfungen unter `tests/`.
 - **Robustes Bild- und Zitatverhalten**: Fehlende Bildpfade werden mit einem Hinweis übersprungen statt den Lauf abzubrechen; DOIs, ISBNs und URLs werden bei Bedarf parallel im APA-7-Format aufgelöst und zwischengespeichert.
@@ -41,7 +41,8 @@ txt2pdf [OPTIONEN] DATEI
 
 | Kürzel | Beschreibung |
 | :--- | :--- |
-| `atk2` | 3 Spalten, Faustina, 9pt, ohne Titellinie (Standard) |
+| `br3` | 2 Spalten, Liberation Serif, 10pt, Flattersatz, keine Silbentrennung (Standard) |
+| `atk2` | 3 Spalten, Faustina, 9pt, ohne Titellinie |
 | `atk1` | 3 Spalten, EB Garamond, 10pt, mit Titellinie |
 | `atk3` | 2 Spalten, Literata, 10pt, große Ränder |
 | `br2` | 2 Spalten, PT Serif, 10pt, Berichtsformat |
@@ -50,12 +51,14 @@ txt2pdf [OPTIONEN] DATEI
 
 ### Wichtigste Optionen
 
-- `-f, --format FORMAT`: Layoutformat wählen (Standard: `atk2`)
+- `-f, --format FORMAT`: Layoutformat wählen (Standard: `br3`)
 - `-z, --schrift NAME`: Schriftart wählen (vollständige Liste mit `--schriftarten`)
 - `-s, --groesse PT`: Textgröße von `6pt` bis `12pt` (nicht bei `apa`)
 - `-r, --raender WERT`: Ränder (`k`, `m`, `g`, `r` oder Maß wie `18mm`)
 - `-o, --ausgabe PFAD`: Zielpfad der erzeugten PDF-Datei
-- `--links`: Linksbündiger Flattersatz statt Blocksatz
+- `--flattersatz`: Linksbündigen Flattersatz erzwingen
+- `--blocksatz`: Blocksatz erzwingen
+- `--keine-silbentrennung` / `--silbentrennung`: Silbentrennung gezielt aus- bzw. einschalten
 - `-t, --titel TEXT`, `-a, --autor TEXT`, `-d, --datum TEXT`: Dokumentdaten überschreiben
 - `-i, --bild PFAD`: Abbildung anhängen (alternativ `##Pfad/zur/Datei` im Dokument)
 - `-l, --sprache CODE`: Optionale Übersetzung via DeepL (`en`, `de`, `es`, …)

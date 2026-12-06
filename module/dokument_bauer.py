@@ -10,6 +10,7 @@ from .konfiguration import (
     FORMAT_PROFILE,
     RAND_ALIASE,
     RAND_VORGABEN,
+    STANDARD_FORMAT,
 )
 from .markdown_typst import (
     textkoerper_zu_typst,
@@ -39,7 +40,7 @@ from .zitate import literaturverzeichnis_typst
 
 def _raender_aufloesen(fmt: str, raender_arg: Optional[str]) -> Tuple[str, str, int]:
     """Löst die Seitenränder in (margin_x, margin_y, nutzbreite_mm) auf."""
-    standard_schluessel = str(FORMAT_PROFILE.get(fmt, FORMAT_PROFILE["atk2"])["standard_raender"])
+    standard_schluessel = str(FORMAT_PROFILE.get(fmt, FORMAT_PROFILE[STANDARD_FORMAT])["standard_raender"])
     margin_x, margin_y, nutzbreite = RAND_VORGABEN.get(standard_schluessel, RAND_VORGABEN["m"])
 
     if raender_arg is None:
@@ -243,6 +244,53 @@ def _kopfbereich_typst_erstellen(
         #strong[{titel_esc}]
       ]{autor_block}{datum_block}
     ]
+  ]
+]
+"""
+
+    if fmt == "br3":
+        autor_block = (
+            f"\n        #v(1.4mm)\n"
+            f'        #block[#text(size: 1em, weight: "regular", fill: rgb("#000000"))[{typst_maskieren(dok_autor.strip())}]]'
+            if dok_autor and dok_autor.strip()
+            else ""
+        )
+        datum_block = (
+            f"\n        #v(0.8mm)\n"
+            f'        #block[#text(size: 0.9em, weight: "regular", fill: rgb("#000000"))[{typst_maskieren(dok_datum.strip())}]]'
+            if dok_datum and dok_datum.strip()
+            else ""
+        )
+        m_max = re.search(r"([\d.]+)", titelgroesse)
+        max_pt = float(m_max.group(1)) if m_max else 15.0
+        min_pt = max(8.0, max_pt - 4.0)
+        return f"""// Vollbreite-Titelbox (1 zentrierte Zeile ganz oben, br3)
+#place(top, scope: "parent", float: true)[
+  #block(width: 100%, inset: (bottom: 3.5mm))[
+    #show "_": "_" + sym.zws
+    #show "/": "/" + sym.zws
+    #context {{
+      let max-w = {max_titelbreite_mm}mm
+      let low = {min_pt:g}
+      let high = {max_pt:g}
+      for _ in range(16) {{
+        let mid = (low + high) / 2.0
+        let m = measure(text(font: {titel_schrift}, size: mid * 1pt, weight: "bold", hyphenate: false)[#strong[{titel_esc}]])
+        if m.width <= max-w {{
+          low = mid
+        }} else {{
+          high = mid
+        }}
+      }}
+      let best-sz = low * 1pt
+      align(center)[
+        #block(width: 100%)[
+          #set text(font: {titel_schrift}, size: best-sz, weight: "bold", hyphenate: false, fill: rgb("#000000"))
+          #set par(justify: false, leading: {zeilenabstand})
+          #strong[{titel_esc}]
+        ]{autor_block}{datum_block}
+      ]
+    }}
   ]
 ]
 """
@@ -508,6 +556,8 @@ def apa_typst_erzeugen(
         trennlinie_anzeigen=False,
         titel_schrift=schrift_angabe,
         fmt="apa",
+        blocksatz=False,
+        silbentrennung=False,
     )
     if apa_quellen:
         apa_quellen = f"\n#pagebreak()\n{apa_quellen}"
@@ -590,12 +640,13 @@ def standard_typst_erzeugen(
     initial_verwenden: Optional[bool] = None,
     zielsprache: Optional[str] = None,
     raender: Optional[str] = None,
-    linksbuendig: bool = False,
+    linksbuendig: Optional[bool] = None,
+    silbentrennung: Optional[bool] = None,
 ) -> str:
-    """Erstellt den vollständigen Typst-Quelltext für atk1, atk2, atk3, br1 und br2."""
+    """Erstellt den vollständigen Typst-Quelltext für br3, atk1, atk2, atk3, br1 und br2."""
     abs_eingabe = os.path.abspath(eingabepfad)
     basisname = os.path.splitext(os.path.basename(abs_eingabe))[0]
-    profil = FORMAT_PROFILE.get(fmt, FORMAT_PROFILE["atk2"])
+    profil = FORMAT_PROFILE.get(fmt, FORMAT_PROFILE[STANDARD_FORMAT])
 
     end_spalten = spalten if spalten is not None else int(profil["spalten"])  # type: ignore[arg-type]
     end_initial = initial_verwenden if initial_verwenden is not None else bool(profil["initial"])
@@ -613,6 +664,8 @@ def standard_typst_erzeugen(
         titelgroesse = f"{basis_pt + 18.0:g}pt"
     elif fmt == "atk3":
         titelgroesse = f"{basis_pt + 10.0:g}pt"
+    elif fmt == "br3":
+        titelgroesse = f"{basis_pt + 5.0:g}pt"
     else:
         titelgroesse = f"{basis_pt + 6.0:g}pt"
     bildunterschrift_groesse = f"{max(basis_pt - 2.0, 3.0):g}pt"
@@ -654,7 +707,7 @@ def standard_typst_erzeugen(
     )
 
     margin_x, margin_y, nutzbreite_mm = _raender_aufloesen(fmt, raender)
-    max_titelbreite = round(nutzbreite_mm * 0.85, 1)
+    max_titelbreite = float(nutzbreite_mm) if fmt == "br3" else round(nutzbreite_mm * 0.85, 1)
 
     effektive_sprache = _effektive_sprache_ermitteln(
         zielsprache=zielsprache,
@@ -666,7 +719,10 @@ def standard_typst_erzeugen(
     )
     standard_bib_titel, seite_wort, von_wort, autor_praefix = _sprach_beschriftungen(effektive_sprache)
     end_bib_titel = bib_ueberschrift or standard_bib_titel
-    bib_titelgroesse = f"{basis_pt + 4.0:g}pt"
+    bib_titelgroesse = end_schriftgroesse if fmt == "br3" else f"{basis_pt + 4.0:g}pt"
+
+    end_blocksatz = bool(profil.get("blocksatz", True)) if linksbuendig is None else (not linksbuendig)
+    end_silbentrennung = bool(profil.get("silbentrennung", True)) if silbentrennung is None else bool(silbentrennung)
 
     literatur_typst = literaturverzeichnis_typst(
         urls=urls,
@@ -679,9 +735,11 @@ def standard_typst_erzeugen(
         haengender_einzug=haengender_einzug,
         zeilenabstand=end_abstand,
         koerper_einzug_nutzen=hat_einzuege,
-        trennlinie_anzeigen=(fmt not in ("atk2", "atk3", "br1", "br2")),
+        trennlinie_anzeigen=(fmt not in ("atk2", "atk3", "br1", "br2", "br3")),
         titel_schrift=titel_schrift,
         fmt=fmt,
+        blocksatz=end_blocksatz,
+        silbentrennung=end_silbentrennung,
     )
 
     spalten_direktive = f"#set columns(gutter: {end_steg})\n" if end_spalten > 1 else ""
@@ -696,7 +754,15 @@ def standard_typst_erzeugen(
         max_titelbreite_mm=max_titelbreite,
         autor_praefix=autor_praefix,
     )
-    blocksatz_direktive = "false" if linksbuendig else "true"
+    blocksatz_direktive = "true" if end_blocksatz else "false"
+    trennung_direktive = "true" if end_silbentrennung else "false"
+    zeilenumbruch_direktive = "optimized" if end_blocksatz else "simple"
+    kosten_direktive = (
+        "(hyphenation: 50%, orphan: 150%, widow: 150%)"
+        if end_silbentrennung
+        else "(orphan: 150%, widow: 150%)"
+    )
+    absatz_abstand = "0.65em" if fmt == "br3" else end_abstand
     makro_block = _abschnitt_ueberschrift_makro(end_schriftgroesse, end_abstand)
 
     return f"""#import "@preview/droplet:0.3.1": dropcap
@@ -726,16 +792,16 @@ def standard_typst_erzeugen(
   size: {end_schriftgroesse},
   weight: "regular",
   lang: "{effektive_sprache}",
-  hyphenate: true,
-  costs: (hyphenation: 50%, orphan: 150%, widow: 150%)
+  hyphenate: {trennung_direktive},
+  costs: {kosten_direktive}
 )
 
 #set par(
   justify: {blocksatz_direktive},
   leading: {end_abstand},
-  spacing: {end_abstand},
+  spacing: {absatz_abstand},
   first-line-indent: 0pt,
-  linebreaks: "optimized"
+  linebreaks: "{zeilenumbruch_direktive}"
 )
 
 #show heading: it => {{

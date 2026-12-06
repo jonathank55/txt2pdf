@@ -17,6 +17,7 @@ from .schriftarten import (
     ist_bekannte_mehrwort_schrift,
     schriftarten_uebersicht,
     schriften_herunterladen,
+    schriften_sicherstellen,
 )
 from .typst_ausfuehrung import typst_kompilieren, vorschau_oeffnen
 
@@ -26,7 +27,8 @@ HILFE_TEXT = """Verwendung: txt2pdf [OPTIONEN] DATEI
 Wandelt Text-, Markdown- und RTF-Dateien (.txt, .md, .rtf, .rtfd) über Typst in PDFs um.
 
 Formate (-f):
-  atk2    3 Spalten, Faustina, 9pt, ohne Titellinie (Standard)
+  br3     2 Spalten, Liberation Serif, 10pt, Flattersatz, keine Silbentrennung (Standard)
+  atk2    3 Spalten, Faustina, 9pt, ohne Titellinie
   atk1    3 Spalten, EB Garamond, 10pt, mit Titellinie
   atk3    2 Spalten, Literata, 10pt, große Ränder
   br2     2 Spalten, PT Serif, 10pt, Berichtsformat
@@ -34,12 +36,15 @@ Formate (-f):
   apa     US-Letter, Tinos, 12pt, APA-7-Aufsatzformat
 
 Wichtigste Optionen:
-  -f, --format FORMAT     Layoutformat wählen (Standard: atk2)
+  -f, --format FORMAT     Layoutformat wählen (Standard: br3)
   -z, --schrift NAME      Schriftart wählen (Übersicht mit --schriftarten)
   -s, --groesse PT        Textgröße von 6pt bis 12pt (nicht bei apa)
   -r, --raender WERT      Ränder: k (klein), m (mittel), g (groß), r (riesig) oder Maß
   -o, --ausgabe PFAD      Ausgabedatei (.pdf) festlegen
-  --links                 Linksbündiger Flattersatz statt Blocksatz
+  --flattersatz           Linksbündigen Flattersatz erzwingen
+  --blocksatz             Blocksatz erzwingen
+  --keine-silbentrennung  Silbentrennung ausschalten
+  --silbentrennung        Silbentrennung einschalten
 
 Dokumentdaten & Extras:
   -t, --titel TEXT        Titel überschreiben
@@ -72,7 +77,9 @@ _KURZE_WERT_OPTIONEN = {"-f", "--format", "-s", "--groesse", "-r", "--raender", 
 
 _SCHALTER_OPTIONEN = {
     "-h", "--help",
-    "--links", "--left",
+    "--links", "--left", "--flattersatz",
+    "--blocksatz", "--justify",
+    "--silbentrennung", "--keine-silbentrennung", "--ohne-silbentrennung",
     "--vorschau",
     "--schriftarten", "--fonts",
     "--schriften-laden", "--install-fonts",
@@ -152,13 +159,16 @@ def datei_umwandeln(
     format_vorgabe: str = STANDARD_FORMAT,
     zielsprache: Optional[str] = None,
     raender: Optional[str] = None,
-    linksbuendig: bool = False,
+    linksbuendig: Optional[bool] = None,
+    silbentrennung: Optional[bool] = None,
     vorschau: bool = False,
 ) -> bool:
     """Führt die komplette Umwandlung einer Text-/RTF-Datei in ein PDF durch."""
     if not os.path.exists(eingabepfad):
         drucke_fehler(eingabepfad, "Die Quelldatei wurde nicht gefunden.")
         return False
+
+    schriften_sicherstellen(still=False)
 
     abs_eingabe = os.path.abspath(eingabepfad)
     basisname = os.path.splitext(os.path.basename(abs_eingabe))[0]
@@ -170,7 +180,7 @@ def datei_umwandeln(
 
     fmt_roh = (format_vorgabe or STANDARD_FORMAT).lower().strip()
     if fmt_roh not in FORMAT_ALIASE:
-        drucke_fehler(abs_eingabe, f"Unbekanntes Format '{format_vorgabe}'. Erlaubt: atk2, atk1, atk3, br2, br1, apa.")
+        drucke_fehler(abs_eingabe, f"Unbekanntes Format '{format_vorgabe}'. Erlaubt: br3, atk2, atk1, atk3, br2, br1, apa.")
         return False
     fmt = FORMAT_ALIASE[fmt_roh]
 
@@ -198,6 +208,7 @@ def datei_umwandeln(
                 zielsprache=zielsprache,
                 raender=raender,
                 linksbuendig=linksbuendig,
+                silbentrennung=silbentrennung,
             )
     except Exception as fehler:
         drucke_fehler(abs_eingabe, "Fehler beim Verarbeiten der Quelldatei.", str(fehler))
@@ -232,7 +243,10 @@ def _parser_erstellen() -> argparse.ArgumentParser:
     parser.add_argument("-d", "--datum", dest="datum", default=None)
     parser.add_argument("-l", "--sprache", dest="zielsprache", default=None)
     parser.add_argument("-o", "--ausgabe", dest="ausgabe", default=None)
-    parser.add_argument("--links", "--left", dest="linksbuendig", action="store_true", default=False)
+    parser.add_argument("--flattersatz", "--links", "--left", dest="linksbuendig", action="store_true", default=None)
+    parser.add_argument("--blocksatz", "--justify", dest="linksbuendig", action="store_false")
+    parser.add_argument("--silbentrennung", dest="silbentrennung", action="store_true", default=None)
+    parser.add_argument("--keine-silbentrennung", "--ohne-silbentrennung", dest="silbentrennung", action="store_false")
     parser.add_argument("--vorschau", dest="vorschau", action="store_true", default=False)
     parser.add_argument("--schriftarten", "--fonts", dest="schriftarten_zeigen", action="store_true", default=False)
     parser.add_argument("--schriften-laden", "--install-fonts", dest="schriften_laden", action="store_true", default=False)
@@ -279,6 +293,7 @@ def hauptprogramm(argv: Optional[List[str]] = None) -> int:
         zielsprache=args.zielsprache,
         raender=args.raender,
         linksbuendig=args.linksbuendig,
+        silbentrennung=args.silbentrennung,
         vorschau=args.vorschau,
     )
     return 0 if erfolg else 1

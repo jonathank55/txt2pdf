@@ -38,7 +38,9 @@ AUTOR_STOPPWOERTER = {
     "fire", "cal", "lab", "notes", "discussion", "urban", "planners", "planner", "advocacy", "group", "groups", "center", "centre", "team", "task", "force",
     "committee", "commission", "department", "dept", "agency", "board", "council", "union", "association", "office", "station", "society", "brigade", "division",
     "bureau", "service", "services", "police", "hospital", "institute", "institution", "foundation", "university", "college", "school", "community", "communities",
-    "government", "state", "county", "city", "feuer", "wehr", "feuerwehr", "gruppe", "notizen", "labor", "diskussion", "planer", "zentrum", "amt", "abteilung",
+    "government", "state", "county", "city", "location", "restaurant", "restaurants", "rationale", "design", "overview", "dashboard", "selection", "cleanup",
+    "analysis", "strategy", "limitations", "sources", "recommendations", "audience", "decisions", "summary", "conclusion",
+    "feuer", "wehr", "feuerwehr", "gruppe", "notizen", "labor", "diskussion", "planer", "zentrum", "amt", "abteilung",
     "behörde", "polizei", "krankenhaus", "verband", "verein", "gesellschaft", "institut", "hochschule", "universität", "stiftung", "gemeinde", "regierung", "staat", "stadt",
 } | DOKUMENT_ZUSAETZE
 
@@ -241,23 +243,21 @@ def titel_und_autor_bereinigen(
         bereinigter_titel = pat_mitte.sub(" ", bereinigter_titel)
 
     m_trenner = re.search(
-        r"^(.*?)(?:\s+[-–—]\s+|\s+/\s+|\s*/\s*|\s*[:|]\s+|(?:,\s*)?\b(?:von|by|autor|author)\b\s*)([A-Za-zÄÖÜäöüß][^/\-:|]*)$",
+        r"^(.*?)(?:\s+[-–—]\s+|\s+/\s+|\s*/\s*|\s*\|\s*|(?:,\s*)?\b(?:von|by|autor|author)\b\s*)([A-Za-zÄÖÜäöüß][^/\-|]*)$",
         bereinigter_titel,
         re.IGNORECASE,
     )
-    if m_trenner:
+    if m_trenner and not endgueltiger_autor:
         t_kand = m_trenner.group(1).strip()
         a_kand, _ = _sprach_und_versions_anhaenge_abspalten(m_trenner.group(2).strip())
         if ist_autorenname(a_kand):
             bereinigter_titel = t_kand
-            if not endgueltiger_autor:
-                endgueltiger_autor = a_kand
+            endgueltiger_autor = a_kand
         else:
             t_sauber, _ = _sprach_und_versions_anhaenge_abspalten(t_kand)
             if ist_autorenname(t_sauber):
                 bereinigter_titel = m_trenner.group(2).strip()
-                if not endgueltiger_autor:
-                    endgueltiger_autor = t_sauber
+                endgueltiger_autor = t_sauber
 
     bereinigter_titel = re.sub(r"[\s\-_–—|:/]+$", "", bereinigter_titel).strip()
     if not bereinigter_titel:

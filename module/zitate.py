@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional
 import urllib.parse
 import urllib.request
 
-from .konfiguration import BIBLIOGRAFIE_WOERTER_MUSTER, ZITATE_CACHE_DATEI
+from .konfiguration import BIBLIOGRAFIE_WOERTER_MUSTER, STANDARD_FORMAT, ZITATE_CACHE_DATEI
 from .markdown_typst import (
     typst_maskieren,
     typst_zeichenkette_maskieren,
@@ -969,7 +969,9 @@ def literaturverzeichnis_typst(
     einzug_str: str = "3.8mm",
     trennlinie_anzeigen: bool = True,
     titel_schrift: Optional[str] = None,
-    fmt: str = "atk2",
+    fmt: str = STANDARD_FORMAT,
+    blocksatz: bool = True,
+    silbentrennung: bool = True,
 ) -> str:
     """Erstellt das alphabetisch sortierte APA-7-Literaturverzeichnis in Typst (parallel aufgelöst)."""
     kandidaten: List[str] = []
@@ -1062,6 +1064,11 @@ def literaturverzeichnis_typst(
             f"#v(1.0em)\n#render_section_heading([{h_esc}], align_center: false, "
             f"font_attr: {bib_schrift_arg}, font_size: {titelgroesse}, above_gap: 2.0em, below_gap: 1.0em)"
         )
+    elif fmt == "br3":
+        kopf = (
+            f"#v(0.8em)\n#render_section_heading([{h_esc}], align_center: false, "
+            f"font_attr: {bib_schrift_arg}, font_size: {titelgroesse}, above_gap: 1.2em, below_gap: 0.45em)"
+        )
     else:
         trenner = '#v(1.0em)\n#line(length: 100%, stroke: 0.3pt + rgb("#000000"))\n#v(0.6em)\n' if trennlinie_anzeigen else "#v(1.0em)\n"
         kopf = (
@@ -1069,18 +1076,22 @@ def literaturverzeichnis_typst(
             f"font_attr: {bib_schrift_arg}, font_size: {titelgroesse}, above_gap: 1.2em, below_gap: 1.2em)"
         )
 
+    trennung_direktive = "true" if silbentrennung else "false"
+    blocksatz_direktive = "true" if blocksatz else "false"
+    zeilenumbruch_direktive = "optimized" if blocksatz else "simple"
+
     return f"""
 {kopf}
 
 #show link: set text(fill: rgb("#0b57d0"))
-#set text(font: {schrift_angabe}, size: {schriftgroesse}, hyphenate: true)
+#set text(font: {schrift_angabe}, size: {schriftgroesse}, hyphenate: {trennung_direktive})
 #set par(
   hanging-indent: {par_haengend},
   first-line-indent: 0pt,
   leading: {zeilenabstand},
   spacing: {zeilenabstand},
-  justify: true,
-  linebreaks: "optimized"
+  justify: {blocksatz_direktive},
+  linebreaks: "{zeilenumbruch_direktive}"
 )
 
 {koerper}

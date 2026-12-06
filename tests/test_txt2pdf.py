@@ -9,8 +9,10 @@ import shutil
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
+from unittest import mock
 import zlib
 
 # Stellt sicher, dass das Paket über den Programmordner importiert werden kann.
@@ -24,14 +26,14 @@ from module.befehlszeile import (
     hauptprogramm,
 )
 from module.dokument_bauer import apa_typst_erzeugen, standard_typst_erzeugen
-from module.konfiguration import FORMAT_PROFILE, PAKETE_ORDNER, SCHRIFTARTEN_ORDNER
+from module.konfiguration import FORMAT_PROFILE, PAKETE_ORDNER, SCHRIFTARTEN_ORDNER, STANDARD_FORMAT
 from module.markdown_typst import (
     bildpfad_aufloesen,
     inhalt_zu_typst,
     textkoerper_zu_typst,
 )
 from module.rtf_leser import rtf_zu_typst
-from module.schriftarten import SCHRIFTARTEN_KATALOG
+from module.schriftarten import SCHRIFTARTEN_KATALOG, schriftart_aufloesen, schriften_sicherstellen
 from module.textanalyse import (
     isbns_extrahieren,
     ist_apa_zitat,
@@ -88,6 +90,12 @@ class TestBefehlszeile(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("Verwendung: txt2pdf", puffer_hilfe.getvalue())
         self.assertIn("Formate (-f):", puffer_hilfe.getvalue())
+        self.assertIn("br3", puffer_hilfe.getvalue())
+        self.assertIn("--flattersatz", puffer_hilfe.getvalue())
+        self.assertNotIn("--links", puffer_hilfe.getvalue())
+
+        args_flatter = argumente_normalisieren(["-f", "br2", "--flattersatz", "datei.txt"])
+        self.assertEqual(args_flatter, ["-f", "br2", "--flattersatz", "datei.txt"])
 
         puffer_schriften = io.StringIO()
         with contextlib.redirect_stdout(puffer_schriften):
@@ -126,6 +134,13 @@ class TestTextanalyse(unittest.TestCase):
         )
         self.assertEqual(titel2, "Finanzmärkte")
         self.assertEqual(autor2, "Max Mustermann")
+
+        titel3, autor3 = titel_und_autor_bereinigen(
+            "Design Rationale: Los Angeles Restaurant Location",
+            "Group 7: Aby Tibesar-Magassa, Jonathan Klatchko, Ralph Huizar",
+        )
+        self.assertEqual(titel3, "Design Rationale: Los Angeles Restaurant Location")
+        self.assertEqual(autor3, "Group 7: Aby Tibesar-Magassa, Jonathan Klatchko, Ralph Huizar")
 
     def test_ist_autorenname_faelle(self):
         self.assertTrue(ist_autorenname("Jonathan Klatchko"))
@@ -320,7 +335,7 @@ class TestSchriftartenUndOfflineTypst(unittest.TestCase):
                     f"Schriftdatei für '{schluessel}' fehlt: {pfad}",
                 )
 
-    def test_alle_sechs_formate_kompilieren_offline_mit_bild(self):
+    def test_alle_formate_kompilieren_offline_mit_bild(self):
         text = (
             "Career Event Essay\n"
             "Jonathan Klatchko\n"
@@ -491,6 +506,152 @@ class TestSchriftartenUndOfflineTypst(unittest.TestCase):
                         0,
                         f"Keine Silbentrennung im erzeugten PDF '{name}' gefunden",
                     )
+
+    def test_br3_standardformat_flattersatz_ohne_silbentrennung_und_schriften(self):
+        self.assertEqual(STANDARD_FORMAT, "br3")
+        self.assertIn("br3", FORMAT_PROFILE)
+        profil = FORMAT_PROFILE["br3"]
+        self.assertEqual(profil["spalten"], 2)
+        self.assertEqual(profil["standard_raender"], "g")
+        self.assertFalse(profil["blocksatz"])
+        self.assertFalse(profil["silbentrennung"])
+
+        schrift_spec, anzeigename = schriftart_aufloesen("Libre Serif")
+        self.assertEqual(anzeigename, "Liberation Serif")
+        self.assertIn("Liberation Serif", schrift_spec)
+
+        text = (
+            "Comprehensive organizational internationalization and telecommunications "
+            "infrastructure require extraordinary administrative responsibilities "
+            "across environmental transportation networks and scientific institutions.\n\n"
+            "Section Heading\n\n"
+            "Further analytical evaluations demonstrate that neighborhood dynamics "
+            "and commercial real estate decisions depend on long-term stability.\n\n"
+            "Sources\n\n"
+            "Müller, A. (2023). Klimawandel in Europa. https://example.org/studie\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            txt_pfad = os.path.join(tmp, "design_rationale.txt")
+            with open(txt_pfad, "w", encoding="utf-8") as f:
+                f.write(text)
+
+            typst_br3 = standard_typst_erzeugen(
+                txt_pfad,
+                STANDARD_FORMAT,
+                titel="Design Rationale: Los Angeles Restaurant Location",
+                autor="Group 7: Aby Tibesar-Magassa, Jonathan Klatchko, Ralph Huizar",
+            )
+            self.assertIn('"Liberation Serif"', typst_br3)
+            self.assertIn("columns: 2", typst_br3)
+            self.assertIn("margin: (x: 22mm, top: 24mm, bottom: 24mm)", typst_br3)
+            self.assertIn("hyphenate: false", typst_br3)
+            self.assertIn("justify: false", typst_br3)
+            self.assertIn('linebreaks: "simple"', typst_br3)
+            self.assertIn("1 zentrierte Zeile ganz oben, br3", typst_br3)
+            self.assertNotIn("justify: true", typst_br3)
+            self.assertNotIn("hyphenate: true", typst_br3)
+
+            typst_br3_blocksatz = standard_typst_erzeugen(
+                txt_pfad,
+                "br3",
+                linksbuendig=False,
+                silbentrennung=True,
+            )
+            self.assertIn("justify: true", typst_br3_blocksatz)
+            self.assertIn("hyphenate: true", typst_br3_blocksatz)
+            self.assertIn('linebreaks: "optimized"', typst_br3_blocksatz)
+
+            pdf_pfad = os.path.join(tmp, "standard_br3.pdf")
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                ok = datei_umwandeln(
+                    eingabepfad=txt_pfad,
+                    ausgabepfad=pdf_pfad,
+                    titel="Design Rationale: Los Angeles Restaurant Location",
+                    autor="Group 7: Aby Tibesar-Magassa, Jonathan Klatchko, Ralph Huizar",
+                )
+            self.assertTrue(ok)
+            self.assertTrue(os.path.isfile(pdf_pfad))
+
+            if shutil.which("pdftotext"):
+                erg = subprocess.run(
+                    ["pdftotext", "-bbox", pdf_pfad, "-"],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                self.assertEqual(
+                    len(re.findall(r"<word[^>]*>[^<]*\xad[^<]*</word>", erg.stdout)),
+                    0,
+                    "In br3 darf keine automatische Silbentrennung stattfinden",
+                )
+
+    def test_rtf_br3_titelformat(self):
+        rtf_quelltext = (
+            r"{\rtf1\ansi\ansicpg1252\deff0"
+            r"{\fonttbl{\f0\fnil\fcharset0 Times New Roman;}}"
+            r"\pard\qc\b Design Rationale\b0\par"
+            r"\pard\qc Group 7\par"
+            r"\pard\ql Erster Absatz im Berichtsformat.\par"
+            r"}"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            rtf_pfad = os.path.join(tmp, "test_br3.rtf")
+            with open(rtf_pfad, "wb") as f:
+                f.write(rtf_quelltext.encode("latin1"))
+
+            inhalt, _, _, _, _, _, _, _ = rtf_zu_typst(
+                rtf_pfad,
+                erwarteter_titel="Design Rationale",
+                erwarteter_autor="Group 7",
+                fmt="br3",
+            )
+            self.assertIn('#place(top, scope: "parent", float: true)', inhalt)
+            self.assertIn("align(center)", inhalt)
+
+    def test_automatische_schriftinstallation_laedt_fehlende_schriften(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ziel_ordner = os.path.join(tmp, "Schriftarten")
+
+            # Erzeuge im Speicher ein gültiges .tar.gz für Liberation Serif
+            tar_puffer = io.BytesIO()
+            with tarfile.open(fileobj=tar_puffer, mode="w:gz") as archiv:
+                for dateiname in SCHRIFTARTEN_KATALOG["liberation serif"]["quelle"][2]:  # type: ignore[index]
+                    daten = b"TTF-" + b"X" * 1200
+                    info = tarfile.TarInfo(name=f"liberation-fonts-ttf-2.1.5/{dateiname}")
+                    info.size = len(daten)
+                    archiv.addfile(info, io.BytesIO(daten))
+            tar_bytes = tar_puffer.getvalue()
+
+            class _FakeAntwort:
+                def __init__(self, inhalt: bytes):
+                    self._inhalt = inhalt
+
+                def read(self) -> bytes:
+                    return self._inhalt
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, exc_type, exc, tb):
+                    return False
+
+            def _fake_urlopen(req, timeout=20):
+                url = getattr(req, "full_url", str(req))
+                if url.endswith(".tar.gz"):
+                    return _FakeAntwort(tar_bytes)
+                return _FakeAntwort(b"TTF-" + b"Y" * 1200)
+
+            with mock.patch("module.schriftarten.SCHRIFTARTEN_ORDNER", ziel_ordner), \
+                 mock.patch("module.schriftarten.urllib.request.urlopen", side_effect=_fake_urlopen):
+                erfolg = schriften_sicherstellen(still=True)
+
+            self.assertTrue(erfolg)
+            for eintrag in SCHRIFTARTEN_KATALOG.values():
+                unterordner, _, dateien = eintrag["quelle"]  # type: ignore[misc]
+                for dateiname in dateien:
+                    pfad = os.path.join(ziel_ordner, unterordner, dateiname)
+                    self.assertTrue(os.path.isfile(pfad), f"Automatisch installierte Schrift fehlt: {pfad}")
+                    self.assertGreaterEqual(os.path.getsize(pfad), 1000)
 
 
 if __name__ == "__main__":

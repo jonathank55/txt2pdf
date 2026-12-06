@@ -10,6 +10,7 @@ from typing import List, Optional
 
 from .ausgabe import drucke_warnung
 from .konfiguration import PAKETE_ORDNER, SCHRIFTARTEN_ORDNER
+from .schriftarten import schriften_sicherstellen
 
 
 def typst_programm_finden() -> Optional[str]:
@@ -40,6 +41,8 @@ def typst_kompilieren(typst_quelltext: str, ausgabe_pdf: str) -> Optional[str]:
             "Typst wurde nicht gefunden. Bitte Typst installieren und sicherstellen, "
             "dass 'typst' im PATH liegt."
         )
+
+    schriften_sicherstellen(still=False)
 
     abs_ausgabe = os.path.abspath(ausgabe_pdf)
     os.makedirs(os.path.dirname(abs_ausgabe), exist_ok=True)

@@ -8,7 +8,7 @@ from typing import Dict, List, Optional, Tuple
 import urllib.parse
 
 from .ausgabe import drucke_warnung
-from .konfiguration import BIBLIOGRAFIE_WOERTER_MUSTER, BILD_ENDUNGEN
+from .konfiguration import BIBLIOGRAFIE_WOERTER_MUSTER, BILD_ENDUNGEN, STANDARD_FORMAT
 from .schriftarten import (
     INLINE_CODE_SCHRIFT,
     initial_schriftart_aufloesen,
@@ -412,6 +412,10 @@ def ueberschrift_typst_erzeugen(
         oben = (f"{2.0 + (leerzeilen_davor - 1) * 1.0:g}em" if leerzeilen_davor > 1 else "2.0em") if hat_abstand_davor else enger_abstand
         unten = (f"{1.0 + extra_danach * 1.0:g}em" if extra_danach > 0 else "1.0em") if hat_abstand_danach else enger_abstand
         zentriert = "false"
+    elif fmt == "br3":
+        oben = (f"{1.2 + (leerzeilen_davor - 1) * 1.0:g}em" if leerzeilen_davor > 1 else "1.2em") if hat_abstand_davor else enger_abstand
+        unten = (f"{0.45 + extra_danach * 1.0:g}em" if extra_danach > 0 else "0.45em") if hat_abstand_danach else "0.45em"
+        zentriert = "false"
     else:
         oben = (f"{1.2 + (leerzeilen_davor - 1) * 1.0:g}em" if leerzeilen_davor > 1 else "1.2em") if hat_abstand_davor else enger_abstand
         unten = "0pt" if fmt == "apa" else ((f"{1.2 + extra_danach * 1.0:g}em" if extra_danach > 0 else "1.2em") if hat_abstand_danach else enger_abstand)
@@ -454,7 +458,7 @@ def textkoerper_zu_typst(
     dokument_ordner: str = "",
     titel_schrift: Optional[str] = None,
     ueberschrift_schrift: Optional[str] = None,
-    fmt: str = "atk2",
+    fmt: str = STANDARD_FORMAT,
 ) -> Tuple[str, List[str], List[str], Optional[str], bool]:
     """Parst reine Text- und Markdownzeilen in Typst-Elemente samt Quellen- und Bilderfassung."""
     gesamter_rohtext = "\n".join(rohzeilen)
@@ -607,7 +611,10 @@ def textkoerper_zu_typst(
             abstand_oben = ""
             letztes_war_ueberschrift = False
         elif leer_davor > 0 and typst_elemente:
-            abstand_oben = f"#v({0.8 + (leer_davor - 1) * 1.0:g}em)\n"
+            if fmt == "br3":
+                abstand_oben = f"#v({(leer_davor - 1) * 1.0:g}em)\n" if leer_davor > 1 else ""
+            else:
+                abstand_oben = f"#v({0.8 + (leer_davor - 1) * 1.0:g}em)\n"
         else:
             abstand_oben = ""
 

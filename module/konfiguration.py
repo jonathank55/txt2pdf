@@ -40,9 +40,11 @@ BILD_ENDUNGEN: Tuple[str, ...] = (
 )
 TEXT_ENDUNGEN: Tuple[str, ...] = (".txt", ".md", ".rtf", ".rtfd")
 
-STANDARD_FORMAT = "atk2"
+STANDARD_FORMAT = "br3"
 
 FORMAT_ALIASE: Dict[str, str] = {
+    "br3": "br3",
+    "bericht3": "br3",
     "atk2": "atk2",
     "artikel2": "atk2",
     "atk1": "atk1",
@@ -59,15 +61,29 @@ FORMAT_ALIASE: Dict[str, str] = {
 }
 
 FORMAT_PROFILE: Dict[str, Dict[str, object]] = {
+    "br3": {
+        "name": "br3",
+        "beschreibung": "2 Spalten, Liberation Serif, 10pt, Flattersatz, keine Silbentrennung (Standard)",
+        "spalten": 2,
+        "initial": False,
+        "spaltensteg": "6.5mm",
+        "schriftgroesse_pt": 10.0,
+        "zeilenabstand": "0.55em",
+        "standard_raender": "g",
+        "blocksatz": False,
+        "silbentrennung": False,
+    },
     "atk2": {
         "name": "atk2",
-        "beschreibung": "3 Spalten, Faustina, 9pt, ohne Titellinie (Standard)",
+        "beschreibung": "3 Spalten, Faustina, 9pt, ohne Titellinie",
         "spalten": 3,
         "initial": True,
         "spaltensteg": "5.5mm",
         "schriftgroesse_pt": 9.0,
         "zeilenabstand": "0.55em",
         "standard_raender": "m",
+        "blocksatz": True,
+        "silbentrennung": True,
     },
     "atk1": {
         "name": "atk1",
@@ -78,6 +94,8 @@ FORMAT_PROFILE: Dict[str, Dict[str, object]] = {
         "schriftgroesse_pt": 10.0,
         "zeilenabstand": "0.55em",
         "standard_raender": "m",
+        "blocksatz": True,
+        "silbentrennung": True,
     },
     "atk3": {
         "name": "atk3",
@@ -88,6 +106,8 @@ FORMAT_PROFILE: Dict[str, Dict[str, object]] = {
         "schriftgroesse_pt": 10.0,
         "zeilenabstand": "0.55em",
         "standard_raender": "r",
+        "blocksatz": True,
+        "silbentrennung": True,
     },
     "br2": {
         "name": "br2",
@@ -98,6 +118,8 @@ FORMAT_PROFILE: Dict[str, Dict[str, object]] = {
         "schriftgroesse_pt": 10.0,
         "zeilenabstand": "0.55em",
         "standard_raender": "g",
+        "blocksatz": True,
+        "silbentrennung": True,
     },
     "br1": {
         "name": "br1",
@@ -108,6 +130,8 @@ FORMAT_PROFILE: Dict[str, Dict[str, object]] = {
         "schriftgroesse_pt": 10.0,
         "zeilenabstand": "0.55em",
         "standard_raender": "r",
+        "blocksatz": True,
+        "silbentrennung": True,
     },
     "apa": {
         "name": "apa",
@@ -118,6 +142,8 @@ FORMAT_PROFILE: Dict[str, Dict[str, object]] = {
         "schriftgroesse_pt": 12.0,
         "zeilenabstand": "1.15em",
         "standard_raender": "apa",
+        "blocksatz": False,
+        "silbentrennung": False,
     },
 }
 
@@ -149,6 +175,6 @@ RAND_ALIASE: Dict[str, str] = {
 
 BIBLIOGRAFIE_WOERTER_MUSTER = (
     r"Literaturverzeichnis|Quellenverzeichnis|Works Cited|Bibliography|"
-    r"Literatur|Quellen|References|Library|Verzeichnis|Referencias|"
+    r"Literatur|Quellen|References|Sources|Library|Verzeichnis|Referencias|"
     r"Bibliografía|Fuentes"
 )

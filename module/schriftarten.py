@@ -2,15 +2,17 @@
 """Verwaltung der quelloffenen Schriftarten im Programmordner und deren Typst-Zuordnung."""
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import io
 import os
 import shutil
 import subprocess
+import tarfile
 from typing import Dict, List, Optional, Set, Tuple
 import urllib.parse
 import urllib.request
 
 from .ausgabe import drucke_hinweis, drucke_warnung
-from .konfiguration import SCHRIFTARTEN_ORDNER
+from .konfiguration import SCHRIFTARTEN_ORDNER, STANDARD_FORMAT
 
 GOOGLE_FONTS_BASIS = "https://raw.githubusercontent.com/google/fonts/main"
 
@@ -48,6 +50,22 @@ SCHRIFTARTEN_KATALOG: Dict[str, Dict[str, object]] = {
         "typ": "Serifen",
         "ersatz_fuer": "Times New Roman",
         "quelle": ("Tinos", "ofl/tinos", ["Tinos-Regular.ttf", "Tinos-Bold.ttf", "Tinos-Italic.ttf", "Tinos-BoldItalic.ttf"]),
+    },
+    "liberation serif": {
+        "anzeigename": "Liberation Serif",
+        "typst_angabe": '("Liberation Serif", "Tinos", "PT Serif")',
+        "typ": "Serifen",
+        "ersatz_fuer": "Times New Roman (LibreOffice Standard)",
+        "quelle": (
+            "LiberationSerif",
+            "https://github.com/liberationfonts/liberation-fonts/files/7261482/liberation-fonts-ttf-2.1.5.tar.gz",
+            [
+                "LiberationSerif-Regular.ttf",
+                "LiberationSerif-Bold.ttf",
+                "LiberationSerif-Italic.ttf",
+                "LiberationSerif-BoldItalic.ttf",
+            ],
+        ),
     },
     "eb garamond": {
         "anzeigename": "EB Garamond",
@@ -268,6 +286,10 @@ SCHRIFT_ALIASE: Dict[str, str] = {
     "kefaiii": "bitter",
     "times new roman": "tinos",
     "times": "tinos",
+    "libre serif": "liberation serif",
+    "libreserif": "liberation serif",
+    "liberation": "liberation serif",
+    "liberationserif": "liberation serif",
     "ptserif": "pt serif",
     "serif": "pt serif",
     "optima": "arsenal",
@@ -339,6 +361,7 @@ SCHRIFT_ALIASE: Dict[str, str] = {
 }
 
 FORMAT_KOERPER_SCHRIFT: Dict[str, str] = {
+    "br3": "liberation serif",
     "atk2": "faustina",
     "atk1": "eb garamond",
     "atk3": "literata",
@@ -373,9 +396,9 @@ def verfuegbare_typst_schriften() -> Set[str]:
     return set()
 
 
-def schriftart_aufloesen(schrift_arg: Optional[str], fmt: str = "atk2") -> Tuple[str, str]:
+def schriftart_aufloesen(schrift_arg: Optional[str], fmt: str = STANDARD_FORMAT) -> Tuple[str, str]:
     """Löst die Typst-Schriftangabe und den Anzeigenamen für den Fließtext auf."""
-    standard_schluessel = FORMAT_KOERPER_SCHRIFT.get(fmt, "faustina")
+    standard_schluessel = FORMAT_KOERPER_SCHRIFT.get(fmt, "liberation serif")
 
     if schrift_arg:
         bereinigt = _normalisiere_schluessel(schrift_arg)
@@ -436,27 +459,75 @@ def alle_schrift_schluessel() -> Set[str]:
     return set(SCHRIFTARTEN_KATALOG.keys()) | set(SCHRIFT_ALIASE.keys())
 
 
-def schriften_herunterladen() -> bool:
-    """Prüft und lädt fehlende quelloffene Schriftarten direkt in den Ordner 'Schriftarten/'."""
-    os.makedirs(SCHRIFTARTEN_ORDNER, exist_ok=True)
-    drucke_hinweis(f"Prüfe Schriftarten in: {SCHRIFTARTEN_ORDNER}")
-
-    aufgaben: List[Tuple[str, str, str]] = []
+def fehlende_schriften_ermitteln() -> List[Tuple[str, str, str, str]]:
+    """Liefert eine Liste fehlender Schriftdateien als (unterordner, quelle_pfad, dateiname, zielpfad)."""
+    fehlend: List[Tuple[str, str, str, str]] = []
     for eintrag in SCHRIFTARTEN_KATALOG.values():
         unterordner, repo_pfad, dateiliste = eintrag["quelle"]  # type: ignore[misc]
         ziel_unterordner = os.path.join(SCHRIFTARTEN_ORDNER, unterordner)
-        os.makedirs(ziel_unterordner, exist_ok=True)
         for dateiname in dateiliste:
             zielpfad = os.path.join(ziel_unterordner, dateiname)
-            if not os.path.exists(zielpfad) or os.path.getsize(zielpfad) < 1000:
-                url = f"{GOOGLE_FONTS_BASIS}/{repo_pfad}/{urllib.parse.quote(dateiname)}"
-                aufgaben.append((url, zielpfad, dateiname))
+            if not os.path.isfile(zielpfad) or os.path.getsize(zielpfad) < 1000:
+                fehlend.append((unterordner, repo_pfad, dateiname, zielpfad))
+    return fehlend
 
-    if not aufgaben:
-        drucke_hinweis("Alle quelloffenen Schriftarten sind vollständig vorhanden.")
+
+def _atomar_schreiben(zielpfad: str, daten: bytes) -> None:
+    """Schreibt Schriftdaten atomar über eine temporäre Datei an den Zielpfad."""
+    os.makedirs(os.path.dirname(zielpfad), exist_ok=True)
+    temp_pfad = f"{zielpfad}.tmp"
+    with open(temp_pfad, "wb") as aus:
+        aus.write(daten)
+    os.replace(temp_pfad, zielpfad)
+
+
+def _archiv_schriften_laden(archiv_url: str, ziele: Dict[str, str]) -> int:
+    """Lädt ein .tar.gz-Schriftarchiv herunter und entpackt die benötigten Schriftdateien."""
+    anfrage = urllib.request.Request(archiv_url, headers={"User-Agent": "txt2pdf/2.0"})
+    with urllib.request.urlopen(anfrage, timeout=30) as antwort:
+        archiv_daten = antwort.read()
+
+    verbleibend = dict(ziele)
+    with tarfile.open(fileobj=io.BytesIO(archiv_daten), mode="r:gz") as archiv:
+        for mitglied in archiv.getmembers():
+            if not mitglied.isfile():
+                continue
+            basis = os.path.basename(mitglied.name)
+            if basis in verbleibend:
+                roh_datei = archiv.extractfile(mitglied)
+                if roh_datei is not None:
+                    daten = roh_datei.read()
+                    if len(daten) >= 1000:
+                        _atomar_schreiben(verbleibend.pop(basis), daten)
+    return len(verbleibend)
+
+
+def schriften_herunterladen(still: bool = False) -> bool:
+    """Prüft und lädt fehlende quelloffene Schriftarten direkt in den Ordner 'Schriftarten/'."""
+    os.makedirs(SCHRIFTARTEN_ORDNER, exist_ok=True)
+    if not still:
+        drucke_hinweis(f"Prüfe Schriftarten in: {SCHRIFTARTEN_ORDNER}")
+
+    fehlende = fehlende_schriften_ermitteln()
+    if not fehlende:
+        if not still:
+            drucke_hinweis("Alle quelloffenen Schriftarten sind vollständig vorhanden.")
         return True
 
-    drucke_hinweis(f"Lade {len(aufgaben)} fehlende Schriftdatei(en) herunter...")
+    einzel_aufgaben: List[Tuple[str, str, str]] = []
+    archiv_aufgaben: Dict[str, Dict[str, str]] = {}
+
+    for unterordner, repo_pfad, dateiname, zielpfad in fehlende:
+        os.makedirs(os.path.join(SCHRIFTARTEN_ORDNER, unterordner), exist_ok=True)
+        if repo_pfad.startswith(("http://", "https://")) and repo_pfad.endswith((".tar.gz", ".tgz")):
+            archiv_aufgaben.setdefault(repo_pfad, {})[dateiname] = zielpfad
+        else:
+            basis = repo_pfad.rstrip("/") if repo_pfad.startswith(("http://", "https://")) else f"{GOOGLE_FONTS_BASIS}/{repo_pfad}"
+            url = f"{basis}/{urllib.parse.quote(dateiname)}"
+            einzel_aufgaben.append((url, zielpfad, dateiname))
+
+    if not still:
+        drucke_hinweis(f"Installiere {len(fehlende)} fehlende Schriftdatei(en) automatisch nach {SCHRIFTARTEN_ORDNER}...")
     fehler_anzahl = 0
 
     def _datei_laden(eintrag_aufgabe: Tuple[str, str, str]) -> str:
@@ -464,27 +535,47 @@ def schriften_herunterladen() -> bool:
         anfrage = urllib.request.Request(url, headers={"User-Agent": "txt2pdf/2.0"})
         with urllib.request.urlopen(anfrage, timeout=20) as antwort:
             daten = antwort.read()
-        temp_pfad = f"{zielpfad}.tmp"
-        with open(temp_pfad, "wb") as aus:
-            aus.write(daten)
-        os.replace(temp_pfad, zielpfad)
+        _atomar_schreiben(zielpfad, daten)
         return dateiname
 
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        zukunft = {pool.submit(_datei_laden, a): a for a in aufgaben}
-        for fertig in as_completed(zukunft):
-            _, _, dateiname = zukunft[fertig]
-            try:
-                fertig.result()
-            except Exception as fehler:
-                fehler_anzahl += 1
-                drucke_warnung(f"Download fehlgeschlagen ({dateiname}): {fehler}")
+    if einzel_aufgaben:
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            zukunft = {pool.submit(_datei_laden, a): a for a in einzel_aufgaben}
+            for fertig in as_completed(zukunft):
+                _, _, dateiname = zukunft[fertig]
+                try:
+                    fertig.result()
+                except Exception as fehler:
+                    fehler_anzahl += 1
+                    drucke_warnung(f"Download fehlgeschlagen ({dateiname}): {fehler}")
+
+    for archiv_url, ziele in archiv_aufgaben.items():
+        try:
+            rest = _archiv_schriften_laden(archiv_url, ziele)
+            if rest > 0:
+                fehler_anzahl += rest
+                drucke_warnung(f"{rest} Schriftdatei(en) fehlten im Archiv ({archiv_url}).")
+        except Exception as fehler:
+            fehler_anzahl += len(ziele)
+            drucke_warnung(f"Archiv-Download fehlgeschlagen ({archiv_url}): {fehler}")
 
     if fehler_anzahl == 0:
-        drucke_hinweis("Alle fehlenden Schriftarten wurden erfolgreich geladen.")
+        if not still:
+            drucke_hinweis("Alle fehlenden Schriftarten wurden erfolgreich installiert.")
         return True
     drucke_warnung(f"{fehler_anzahl} Schriftdatei(en) konnten nicht geladen werden.")
     return False
+
+
+def schriften_sicherstellen(still: bool = True) -> bool:
+    """Stellt sicher, dass sämtliche benötigten Schriftarten installiert sind, und lädt fehlende automatisch nach."""
+    if not fehlende_schriften_ermitteln():
+        return True
+    try:
+        return schriften_herunterladen(still=still)
+    except OSError as fehler:
+        drucke_warnung(f"Schriftarten konnten nicht automatisch installiert werden: {fehler}")
+        return False
 
 
 def schriftarten_uebersicht() -> str:

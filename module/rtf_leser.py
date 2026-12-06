@@ -7,7 +7,7 @@ import re
 from typing import Dict, List, Optional, Tuple
 
 from .ausgabe import drucke_warnung
-from .konfiguration import BIBLIOGRAFIE_WOERTER_MUSTER
+from .konfiguration import BIBLIOGRAFIE_WOERTER_MUSTER, STANDARD_FORMAT
 from .markdown_typst import (
     abbildung_typst,
     bildpfad_aufloesen,
@@ -478,8 +478,8 @@ def rtf_zu_typst(
     bildunterschrift_groesse: str = "6pt",
     titelgroesse: str = "14pt",
     initial_verwenden: bool = True,
-    titel_schrift: str = '("PT Serif", "EB Garamond", "Tinos")',
-    fmt: str = "br2",
+    titel_schrift: str = '("Liberation Serif", "Tinos", "PT Serif")',
+    fmt: str = STANDARD_FORMAT,
     zeilenabstand: str = "0.55em",
     ueberschrift_schrift: Optional[str] = None,
 ) -> Tuple[str, List[str], str, str, Optional[str], List[str], Optional[str], bool]:
@@ -557,13 +557,28 @@ def rtf_zu_typst(
                 t_innen = inhalt
             abstand_titel = "1.8mm" if fmt in ("atk1", "atk2", "atk3") else "1.4mm"
             ausrichtung = "left" if fmt in ("br1", "br2") else "center"
-            typst_bloecke.append(
-                f"#align({ausrichtung})[\n  #block[\n"
-                f'    #set text(font: {titel_schrift}, size: {titelgroesse}, weight: "bold", fill: rgb("#000000"))\n'
-                f"    #set par(justify: false, leading: {zeilenabstand})\n"
-                f"    #strong[{t_innen}]\n"
-                f"  ]\n]\n#v({abstand_titel})"
-            )
+            if fmt == "br3":
+                typst_bloecke.append(
+                    f'#place(top, scope: "parent", float: true)[\n'
+                    f"  #block(width: 100%, inset: (bottom: 2.5mm))[\n"
+                    f"    #align(center)[\n"
+                    f"      #block(width: 100%)[\n"
+                    f'        #set text(font: {titel_schrift}, size: {titelgroesse}, weight: "bold", hyphenate: false, fill: rgb("#000000"))\n'
+                    f"        #set par(justify: false, leading: {zeilenabstand})\n"
+                    f"        #strong[{t_innen}]\n"
+                    f"      ]\n"
+                    f"    ]\n"
+                    f"  ]\n"
+                    f"]"
+                )
+            else:
+                typst_bloecke.append(
+                    f"#align({ausrichtung})[\n  #block[\n"
+                    f'    #set text(font: {titel_schrift}, size: {titelgroesse}, weight: "bold", fill: rgb("#000000"))\n'
+                    f"    #set par(justify: false, leading: {zeilenabstand})\n"
+                    f"    #strong[{t_innen}]\n"
+                    f"  ]\n]\n#v({abstand_titel})"
+                )
             continue
 
         if (
@@ -586,6 +601,16 @@ def rtf_zu_typst(
                 autor_text = f"VON {sauber_a}".upper()
                 typst_bloecke.append(
                     f'#align(center)[\n  #block[\n    #text(font: {AUTOR_AKZENT_SCHRIFT}, size: 8.5pt, weight: "regular", tracking: 0.08em, fill: rgb("#000000"))[{typst_maskieren(autor_text)}]\n  ]\n]\n#v(1.5mm)'
+                )
+            elif fmt == "br3":
+                typst_bloecke.append(
+                    f'#place(top, scope: "parent", float: true)[\n'
+                    f"  #block(width: 100%, inset: (bottom: 2.5mm))[\n"
+                    f"    #align(center)[\n"
+                    f'      #text(weight: "regular", fill: rgb("#000000"))[{inhalt}]\n'
+                    f"    ]\n"
+                    f"  ]\n"
+                    f"]"
                 )
             elif fmt in ("br1", "br2"):
                 typst_bloecke.append(
@@ -681,27 +706,49 @@ def rtf_zu_typst(
         if dok_titel_sauber:
             v_gap = "1.8mm" if fmt in ("atk1", "atk2", "atk3") else "1.4mm"
             ausrichtung = "left" if fmt in ("br1", "br2") else "center"
-            t_block = (
-                f'#show "_": "_" + sym.zws\n#show "/": "/" + sym.zws\n'
-                f"#align({ausrichtung})[\n  #block(width: 100%)[\n"
-                f"    #par(justify: false, leading: {zeilenabstand})[\n"
-                f'      #text(font: {titel_schrift}, size: {titelgroesse}, weight: "bold", hyphenate: false, fill: rgb("#000000"))[#strong[{typst_maskieren(dok_titel_sauber)}]]\n'
-                f"    ]\n  ]\n]\n#v({v_gap})"
-            )
-            typst_bloecke.insert(0, t_block)
-            if erwarteter_autor:
-                if fmt == "atk3":
-                    sauber_a = erwarteter_autor.strip()
-                    m_von = re.match(r"^(?:von|by|por)\s+(.+)$", sauber_a, re.IGNORECASE)
-                    if m_von:
-                        sauber_a = m_von.group(1).strip()
-                    autor_text = f"VON {sauber_a}".upper()
-                    a_block = f'#align(center)[\n  #block[\n    #text(font: {AUTOR_AKZENT_SCHRIFT}, size: 8.5pt, weight: "regular", tracking: 0.08em, fill: rgb("#000000"))[{typst_maskieren(autor_text)}]\n  ]\n]\n#v(1.5mm)'
-                elif fmt in ("br1", "br2"):
-                    a_block = f'#align(left)[\n  #block[\n    #text(style: "italic", weight: "regular", fill: rgb("#000000"))[{typst_maskieren(erwarteter_autor)}]\n  ]\n]\n#v(1.5mm)'
-                else:
-                    a_block = f'#align(center)[\n  #par(justify: false)[\n    #text(style: "italic", weight: "regular", fill: rgb("#000000"))[{typst_maskieren(erwarteter_autor)}]\n  ]\n]\n#v(1.5mm)'
-                typst_bloecke.insert(1, a_block)
+            if fmt == "br3":
+                autor_zusatz = (
+                    f'\n        #v(1.4mm)\n        #block[#text(weight: "regular", fill: rgb("#000000"))[{typst_maskieren(erwarteter_autor)}]]'
+                    if erwarteter_autor
+                    else ""
+                )
+                t_block = (
+                    f'#place(top, scope: "parent", float: true)[\n'
+                    f"  #block(width: 100%, inset: (bottom: 3.5mm))[\n"
+                    f'    #show "_": "_" + sym.zws\n    #show "/": "/" + sym.zws\n'
+                    f"    #align(center)[\n"
+                    f"      #block(width: 100%)[\n"
+                    f'        #set text(font: {titel_schrift}, size: {titelgroesse}, weight: "bold", hyphenate: false, fill: rgb("#000000"))\n'
+                    f"        #set par(justify: false, leading: {zeilenabstand})\n"
+                    f"        #strong[{typst_maskieren(dok_titel_sauber)}]\n"
+                    f"      ]{autor_zusatz}\n"
+                    f"    ]\n"
+                    f"  ]\n"
+                    f"]"
+                )
+                typst_bloecke.insert(0, t_block)
+            else:
+                t_block = (
+                    f'#show "_": "_" + sym.zws\n#show "/": "/" + sym.zws\n'
+                    f"#align({ausrichtung})[\n  #block(width: 100%)[\n"
+                    f"    #par(justify: false, leading: {zeilenabstand})[\n"
+                    f'      #text(font: {titel_schrift}, size: {titelgroesse}, weight: "bold", hyphenate: false, fill: rgb("#000000"))[#strong[{typst_maskieren(dok_titel_sauber)}]]\n'
+                    f"    ]\n  ]\n]\n#v({v_gap})"
+                )
+                typst_bloecke.insert(0, t_block)
+                if erwarteter_autor:
+                    if fmt == "atk3":
+                        sauber_a = erwarteter_autor.strip()
+                        m_von = re.match(r"^(?:von|by|por)\s+(.+)$", sauber_a, re.IGNORECASE)
+                        if m_von:
+                            sauber_a = m_von.group(1).strip()
+                        autor_text = f"VON {sauber_a}".upper()
+                        a_block = f'#align(center)[\n  #block[\n    #text(font: {AUTOR_AKZENT_SCHRIFT}, size: 8.5pt, weight: "regular", tracking: 0.08em, fill: rgb("#000000"))[{typst_maskieren(autor_text)}]\n  ]\n]\n#v(1.5mm)'
+                    elif fmt in ("br1", "br2"):
+                        a_block = f'#align(left)[\n  #block[\n    #text(style: "italic", weight: "regular", fill: rgb("#000000"))[{typst_maskieren(erwarteter_autor)}]\n  ]\n]\n#v(1.5mm)'
+                    else:
+                        a_block = f'#align(center)[\n  #par(justify: false)[\n    #text(style: "italic", weight: "regular", fill: rgb("#000000"))[{typst_maskieren(erwarteter_autor)}]\n  ]\n]\n#v(1.5mm)'
+                    typst_bloecke.insert(1, a_block)
 
     if bilder:
         for bild_p in bilder:

@@ -66,11 +66,9 @@ chmod +x "$ZIEL_ORDNER/txt2pdf"
 ZIEL_BIN="$BIN_ORDNER/txt2pdf"
 ln -sf "$ZIEL_ORDNER/txt2pdf" "$ZIEL_BIN"
 
-# 5. Fehlende Schriftarten bei Bedarf nachladen
-if [ ! -d "$ZIEL_ORDNER/Schriftarten" ] || [ -z "$(ls -A "$ZIEL_ORDNER/Schriftarten" 2>/dev/null)" ]; then
-    echo -e "${BLAU}==>${OHNE} Lade fehlende quelloffene Schriftarten nach $ZIEL_ORDNER/Schriftarten..."
-    python3 "$ZIEL_ORDNER/txt2pdf" --schriften-laden
-fi
+# 5. Sämtliche benötigten Schriftarten prüfen und bei Bedarf automatisch nachladen
+echo -e "${BLAU}==>${OHNE} Prüfe benötigte Schriftarten in $ZIEL_ORDNER/Schriftarten..."
+python3 "$ZIEL_ORDNER/txt2pdf" --schriften-laden
 
 # 6. Optionale DeepL-Bibliothek für Übersetzungen prüfen
 if ! python3 -c "import deepl" &>/dev/null; then
