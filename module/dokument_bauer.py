@@ -741,7 +741,7 @@ def standard_typst_erzeugen(
     end_bib_titel = bib_ueberschrift or standard_bib_titel
     bib_titelgroesse = end_schriftgroesse if fmt == "br3" else f"{basis_pt + 4.0:g}pt"
 
-    end_blocksatz = bool(profil.get("blocksatz", True)) if linksbuendig is None else (not linksbuendig)
+    end_blocksatz = bool(profil.get("blocksatz", False)) if linksbuendig is None else (not linksbuendig)
     end_silbentrennung = bool(profil.get("silbentrennung", True)) if silbentrennung is None else bool(silbentrennung)
 
     literatur_typst = "" if literatur_aus else literaturverzeichnis_typst(

@@ -1080,7 +1080,7 @@ def literaturverzeichnis_typst(
     trennlinie_anzeigen: bool = True,
     titel_schrift: Optional[str] = None,
     fmt: str = STANDARD_FORMAT,
-    blocksatz: bool = True,
+    blocksatz: bool = False,
     silbentrennung: bool = True,
 ) -> str:
     """Erstellt das alphabetisch sortierte APA-7-Literaturverzeichnis in Typst (parallel aufgelöst)."""

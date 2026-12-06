@@ -82,7 +82,7 @@ FORMAT_PROFILE: Dict[str, Dict[str, object]] = {
         "schriftgroesse_pt": 9.0,
         "zeilenabstand": "0.55em",
         "standard_raender": "m",
-        "blocksatz": True,
+        "blocksatz": False,
         "silbentrennung": True,
     },
     "atk1": {
@@ -94,7 +94,7 @@ FORMAT_PROFILE: Dict[str, Dict[str, object]] = {
         "schriftgroesse_pt": 10.0,
         "zeilenabstand": "0.55em",
         "standard_raender": "m",
-        "blocksatz": True,
+        "blocksatz": False,
         "silbentrennung": True,
     },
     "atk3": {
@@ -106,7 +106,7 @@ FORMAT_PROFILE: Dict[str, Dict[str, object]] = {
         "schriftgroesse_pt": 10.0,
         "zeilenabstand": "0.55em",
         "standard_raender": "r",
-        "blocksatz": True,
+        "blocksatz": False,
         "silbentrennung": True,
     },
     "br2": {
@@ -118,7 +118,7 @@ FORMAT_PROFILE: Dict[str, Dict[str, object]] = {
         "schriftgroesse_pt": 12.0,
         "zeilenabstand": "0.55em",
         "standard_raender": "g",
-        "blocksatz": True,
+        "blocksatz": False,
         "silbentrennung": True,
     },
     "br1": {
@@ -130,7 +130,7 @@ FORMAT_PROFILE: Dict[str, Dict[str, object]] = {
         "schriftgroesse_pt": 10.0,
         "zeilenabstand": "0.55em",
         "standard_raender": "r",
-        "blocksatz": True,
+        "blocksatz": False,
         "silbentrennung": True,
     },
     "apa": {

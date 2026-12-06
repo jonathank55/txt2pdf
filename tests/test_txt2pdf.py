@@ -900,8 +900,8 @@ class TestSchriftartenUndOfflineTypst(unittest.TestCase):
 
     def test_literaturverzeichnis_blocksatz_und_flattersatz_konsistent_alle_formate(self):
         inhalt = (
-            "First analytical paragraph without indentation in English so hyphenation matches.\n"
-            "\tSecond indented paragraph with enough English words across the columns to test layout.\n\n"
+            "First analytical paragraph without indentation. It contains two English sentences for clean body typography.\n"
+            "\tSecond indented paragraph with enough English words across the columns. This tests alignment consistently.\n\n"
             "Sources\n\n"
             "https://data.lacity.org/Administration-Finance/Listing-of-Active-Businesses/6rrh-rzua/about_data\n"
             "https://public.tableau.com/authoring/Group7Tableau/Blatt1#1\n"
@@ -929,20 +929,20 @@ class TestSchriftartenUndOfflineTypst(unittest.TestCase):
                 f.write(inhalt)
 
             for fmt, profil in FORMAT_PROFILE.items():
+                self.assertFalse(profil["blocksatz"], f"Format '{fmt}' sollte standardmäßig einheitliche Wortabstände nutzen")
                 if fmt == "apa":
                     src = apa_typst_erzeugen(txt_pfad)
-                    erwartet_justify = "justify: false"
-                    erwartet_breaks = 'linebreaks: "simple"'
                 else:
                     src = standard_typst_erzeugen(txt_pfad, fmt)
-                    ist_blocksatz = bool(profil["blocksatz"])
-                    erwartet_justify = "justify: true" if ist_blocksatz else "justify: false"
-                    erwartet_breaks = 'linebreaks: "optimized"' if ist_blocksatz else 'linebreaks: "simple"'
+                erwartet_justify = "justify: false"
+                erwartet_breaks = 'linebreaks: "simple"'
 
                 bib_start = src.rfind("#render_section_heading([")
                 self.assertNotEqual(bib_start, -1, f"Literaturverzeichnis fehlt in '{fmt}'")
                 bib_abschnitt = src[bib_start:]
+                koerper_abschnitt = src[:bib_start]
 
+                self.assertIn(erwartet_justify, koerper_abschnitt, f"Uneinheitliches justify im Textkörper ({fmt})")
                 self.assertIn(erwartet_justify, bib_abschnitt, f"Uneinheitliches justify im Literaturverzeichnis ({fmt})")
                 self.assertIn(erwartet_breaks, bib_abschnitt, f"Uneinheitliche linebreaks im Literaturverzeichnis ({fmt})")
                 self.assertIn("#block(width: 100%, inset:", bib_abschnitt, f"Fehlende volle Breite im Literaturverzeichnis ({fmt})")
@@ -966,9 +966,31 @@ class TestSchriftartenUndOfflineTypst(unittest.TestCase):
             self.assertTrue(os.path.isfile(pdf_br2))
 
             if shutil.which("pdftotext"):
-                bbox = subprocess.check_output(["pdftotext", "-bbox", pdf_br2, "-"], text=True)
-                m_tableau = re.search(r'xMax="([\d.]+)"[^>]*>Lo\xad?</word>', bbox)
-                m_lacity = re.search(r'xMax="([\d.]+)"[^>]*>Listing</word>', bbox)
+                bbox_std = subprocess.check_output(["pdftotext", "-bbox", pdf_br2, "-"], text=True)
+                idx_body = bbox_std.find(">First</word>")
+                self.assertNotEqual(idx_body, -1)
+                woerter = [
+                    (float(m.group(1)), float(m.group(2)), float(m.group(3)))
+                    for m in re.finditer(r'<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)"', bbox_std[idx_body:])
+                ]
+                abstaende = []
+                for idx_w in range(1, len(woerter)):
+                    x_min_curr, y_curr, _ = woerter[idx_w]
+                    x_min_prev, y_prev, x_max_prev = woerter[idx_w - 1]
+                    if abs(y_curr - y_prev) < 2.0 and x_min_curr > x_max_prev:
+                        abstaende.append(x_min_curr - x_max_prev)
+                self.assertTrue(len(abstaende) > 5)
+                self.assertLess(max(abstaende) - min(abstaende), 1.0, f"Ungleichmäßige Wortabstände: {abstaende}")
+                self.assertLess(max(abstaende), 3.5, f"Zu großer Wortabstand im Standardformat: {max(abstaende)}")
+
+            pdf_br2_block = os.path.join(tmp, "konsistenz_br2_blocksatz.pdf")
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                ok_blk = datei_umwandeln(txt_pfad, ausgabepfad=pdf_br2_block, format_vorgabe="br2", linksbuendig=False)
+            self.assertTrue(ok_blk)
+            if shutil.which("pdftotext"):
+                bbox_blk = subprocess.check_output(["pdftotext", "-bbox", pdf_br2_block, "-"], text=True)
+                m_tableau = re.search(r'xMax="([\d.]+)"[^>]*>Lo\xad?</word>', bbox_blk)
+                m_lacity = re.search(r'xMax="([\d.]+)"[^>]*>Listing</word>', bbox_blk)
                 self.assertIsNotNone(m_tableau)
                 self.assertIsNotNone(m_lacity)
                 self.assertLess(abs(float(m_tableau.group(1)) - float(m_lacity.group(1))), 3.5)
