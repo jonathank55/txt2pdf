@@ -72,7 +72,7 @@ python3 "$ZIEL_ORDNER/txt2pdf" --schriften-laden
 
 # 6. Optionale DeepL-Bibliothek für Übersetzungen prüfen
 if ! python3 -c "import deepl" &>/dev/null; then
-    echo -e "${BLAU}==>${OHNE} Optional: Für Übersetzungen via -l/--sprache bitte 'pip install deepl' installieren."
+    echo -e "${BLAU}==>${OHNE} Optional: Für Übersetzungen via -L/--sprache bitte 'pip install deepl' installieren."
 fi
 
 # 7. PATH-Hinweis falls ~/.local/bin fehlt

@@ -97,6 +97,11 @@ class TestBefehlszeile(unittest.TestCase):
         args_flatter = argumente_normalisieren(["-f", "br2", "--flattersatz", "datei.txt"])
         self.assertEqual(args_flatter, ["-f", "br2", "--flattersatz", "datei.txt"])
 
+        self.assertIn("-l, --literatur-aus", puffer_hilfe.getvalue())
+        self.assertIn("-L, --sprache", puffer_hilfe.getvalue())
+        args_lit = argumente_normalisieren(["-l", "-L", "en", "datei.txt"])
+        self.assertEqual(args_lit, ["-l", "-L", "en", "datei.txt"])
+
         puffer_schriften = io.StringIO()
         with contextlib.redirect_stdout(puffer_schriften):
             code_s = hauptprogramm(["--schriftarten"])
@@ -607,6 +612,63 @@ class TestSchriftartenUndOfflineTypst(unittest.TestCase):
             )
             self.assertIn('#place(top, scope: "parent", float: true)', inhalt)
             self.assertIn("align(center)", inhalt)
+
+    def test_literatur_aus_behaelt_links_klickbar_ohne_literaturverzeichnis(self):
+        text = (
+            "Einleitung\n\n"
+            "Siehe die Übersicht unter https://example.org/uebersicht sowie [Bericht](https://example.org/bericht).\n\n"
+            "https://example.org/isoliert\n\n"
+            "Sources\n\n"
+            "City of Los Angeles Office of Finance. (2026). Listing of Active Businesses. "
+            "https://public.tableau.com/authoring/Group7Tableau/Blatt1#1\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            txt_pfad = os.path.join(tmp, "quellen_test.txt")
+            with open(txt_pfad, "w", encoding="utf-8") as f:
+                f.write(text)
+
+            typst_aus = standard_typst_erzeugen(txt_pfad, "br3", literatur_aus=True)
+            self.assertNotIn("hanging-indent:", typst_aus)
+            self.assertNotIn("Literaturverzeichnis", typst_aus)
+            self.assertNotIn("References", typst_aus)
+            self.assertIn("#render_section_heading([Sources]", typst_aus)
+            self.assertIn("City of Los Angeles Office of Finance. (2026). Listing of Active Businesses.", typst_aus)
+            self.assertIn('#link("https://example.org/uebersicht")[', typst_aus)
+            self.assertIn('#link("https://example.org/bericht")[Bericht]', typst_aus)
+            self.assertIn('#link("https://example.org/isoliert")[', typst_aus)
+            self.assertIn('#link("https://public.tableau.com/authoring/Group7Tableau/Blatt1#1")[', typst_aus)
+
+            pdf_pfad = os.path.join(tmp, "ohne_lit.pdf")
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                ok = datei_umwandeln(
+                    eingabepfad=txt_pfad,
+                    ausgabepfad=pdf_pfad,
+                    literatur_aus=True,
+                )
+            self.assertTrue(ok)
+            self.assertTrue(os.path.isfile(pdf_pfad))
+
+            with open(pdf_pfad, "rb") as f:
+                pdf_bytes = f.read()
+            self.assertIn(b"https://example.org/isoliert", pdf_bytes)
+            self.assertIn(b"https://public.tableau.com/authoring/Group7Tableau/Blatt1#1", pdf_bytes)
+
+            rtf_pfad = os.path.join(tmp, "quellen_test.rtf")
+            with open(rtf_pfad, "w", encoding="utf-8") as f:
+                f.write(
+                    "{\\rtf1\\ansi\\deff0\n"
+                    "{\\fonttbl{\\f0 Times New Roman;}}\n"
+                    "\\f0\\fs24 Quellen\\par\n"
+                    "https://example.org/rtf-link\\par\n}"
+                )
+            rtf_typst, rtf_urls, _, _, _, rtf_bib, _, _ = rtf_zu_typst(
+                rtf_pfad,
+                fmt="br3",
+                literatur_aus=True,
+            )
+            self.assertEqual(rtf_urls, [])
+            self.assertEqual(rtf_bib, [])
+            self.assertIn('#link("https://example.org/rtf-link")[', rtf_typst)
 
     def test_automatische_schriftinstallation_laedt_fehlende_schriften(self):
         with tempfile.TemporaryDirectory() as tmp:

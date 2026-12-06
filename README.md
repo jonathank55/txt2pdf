@@ -29,7 +29,7 @@ cd ~/.local/share/txt2pdf
 
 - Linux oder macOS mit Python 3
 - Typst (`typst` im Suchpfad, z. B. über Paketverwaltung oder Homebrew)
-- Optional für `-l`/`--sprache`: Python-Paket `deepl` (`pip install deepl`) samt `DEEPL_API_KEY`
+- Optional für `-L`/`--sprache`: Python-Paket `deepl` (`pip install deepl`) samt `DEEPL_API_KEY`
 
 ## Verwendung
 
@@ -61,7 +61,8 @@ txt2pdf [OPTIONEN] DATEI
 - `--keine-silbentrennung` / `--silbentrennung`: Silbentrennung gezielt aus- bzw. einschalten
 - `-t, --titel TEXT`, `-a, --autor TEXT`, `-d, --datum TEXT`: Dokumentdaten überschreiben
 - `-i, --bild PFAD`: Abbildung anhängen (alternativ `##Pfad/zur/Datei` im Dokument)
-- `-l, --sprache CODE`: Optionale Übersetzung via DeepL (`en`, `de`, `es`, …)
+- `-l, --literatur-aus`: Automatisches Literaturverzeichnis ausschalten (Links bleiben klickbar im Text)
+- `-L, --sprache CODE`: Optionale Übersetzung via DeepL (`en`, `de`, `es`, …)
 - `--vorschau`: Erzeugtes PDF direkt nach der Erstellung öffnen
 - `--schriftarten`: Übersicht aller mitgelieferten quelloffenen Schriftarten und Vorbilder
 - `--schriften-laden`: Fehlende Schriftarten in `Schriftarten/` nachladen

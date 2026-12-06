@@ -16,6 +16,7 @@ from .markdown_typst import (
     typst_maskieren,
     typst_zeichenkette_maskieren,
     ueberschrift_typst_erzeugen,
+    url_bereinigen,
     urls_aus_text_extrahieren,
 )
 from .schriftarten import (
@@ -78,12 +79,29 @@ class _RtfDokumentLeser:
     def _span_formatieren(self, rohtext: str, zustand: Dict[str, object]) -> str:
         if not rohtext:
             return ""
-        esc = typst_maskieren(rohtext).replace("—", " – ").replace("---", "--")
         if zustand.get("link_ziel"):
+            esc = typst_maskieren(rohtext).replace("—", " – ").replace("---", "--")
             url_str = str(zustand["link_ziel"])
             if url_str not in self.urls:
                 self.urls.append(url_str)
             esc = f'#link("{typst_zeichenkette_maskieren(url_str)}")[{esc}]'
+        else:
+            teile: List[str] = []
+            pos = 0
+            for m_url in re.finditer(r'https?://[^\s<>"\'\[\]]+', rohtext):
+                if m_url.start() > pos:
+                    teile.append(typst_maskieren(rohtext[pos : m_url.start()]))
+                roh_u = m_url.group(0)
+                saubere_u = url_bereinigen(roh_u)
+                rest_u = roh_u[len(saubere_u) :]
+                if saubere_u:
+                    teile.append(f'#link("{typst_zeichenkette_maskieren(saubere_u)}")[{typst_maskieren(saubere_u)}]')
+                if rest_u:
+                    teile.append(typst_maskieren(rest_u))
+                pos = m_url.end()
+            if pos < len(rohtext):
+                teile.append(typst_maskieren(rohtext[pos:]))
+            esc = "".join(teile).replace("—", " – ").replace("---", "--")
         if zustand.get("hoch"):
             esc = f"#super[{esc}]"
         elif zustand.get("tief"):
@@ -482,6 +500,7 @@ def rtf_zu_typst(
     fmt: str = STANDARD_FORMAT,
     zeilenabstand: str = "0.55em",
     ueberschrift_schrift: Optional[str] = None,
+    literatur_aus: bool = False,
 ) -> Tuple[str, List[str], str, str, Optional[str], List[str], Optional[str], bool]:
     """Liest eine RTF- oder RTFD-Datei plattformunabhängig ein und erzeugt Typst-Abschnitte."""
     if os.path.isdir(rtf_pfad):
@@ -634,7 +653,7 @@ def rtf_zu_typst(
             )
         )
 
-        m_bib = bib_praefix_re.match(p_klartext)
+        m_bib = None if literatur_aus else bib_praefix_re.match(p_klartext)
         if m_bib:
             im_bib_abschnitt = True
             erstes_w = p_klartext.split()[0].rstrip(":").strip()
@@ -644,7 +663,7 @@ def rtf_zu_typst(
                 bib_eintraege.append(rest_rtf)
             continue
 
-        if im_bib_abschnitt or ist_apa_zitat(p_klartext) or alle_urls_rtf:
+        if not literatur_aus and (im_bib_abschnitt or ist_apa_zitat(p_klartext) or alle_urls_rtf):
             if bib_header_re.match(p_klartext):
                 continue
             bib_eintraege.append(p_klartext if alle_urls_rtf else inhalt)
@@ -760,7 +779,7 @@ def rtf_zu_typst(
 
     hat_einzuege = any(bool(p.get("has_indent", False)) for p in absaetze)
     gesamt_klartext = "\n\n".join(klartext_absaetze)
-    gefundene_urls = leser.urls + urls_aus_text_extrahieren(gesamt_klartext)
+    gefundene_urls = [] if literatur_aus else (leser.urls + urls_aus_text_extrahieren(gesamt_klartext))
     eindeutige_urls: List[str] = []
     gesehen_urls = set()
     for u in gefundene_urls:

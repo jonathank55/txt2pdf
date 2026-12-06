@@ -51,7 +51,8 @@ Dokumentdaten & Extras:
   -a, --autor TEXT        Autor überschreiben
   -d, --datum TEXT        Datum setzen
   -i, --bild PFAD         Abbildung anhängen (oder ##Pfad im Text nutzen)
-  -l, --sprache CODE      Übersetzung via DeepL (z. B. en, de, es)
+  -l, --literatur-aus     Automatisches Literaturverzeichnis ausschalten
+  -L, --sprache CODE      Übersetzung via DeepL (z. B. en, de, es)
   --vorschau              Erzeugtes PDF nach dem Erstellen öffnen
 
 Schriftarten & Hilfe:
@@ -69,15 +70,16 @@ _WERT_OPTIONEN = {
     "-a", "--autor",
     "-t", "--titel",
     "-d", "--datum",
-    "-l", "--sprache",
+    "-L", "--sprache",
     "-o", "--ausgabe",
 }
 
-_KURZE_WERT_OPTIONEN = {"-f", "--format", "-s", "--groesse", "-r", "--raender", "-l", "--sprache"}
+_KURZE_WERT_OPTIONEN = {"-f", "--format", "-s", "--groesse", "-r", "--raender", "-L", "--sprache"}
 
 _SCHALTER_OPTIONEN = {
     "-h", "--help",
-    "--links", "--left", "--flattersatz",
+    "-l", "--literatur-aus",
+    "--flattersatz", "--links", "--left",
     "--blocksatz", "--justify",
     "--silbentrennung", "--keine-silbentrennung", "--ohne-silbentrennung",
     "--vorschau",
@@ -161,6 +163,7 @@ def datei_umwandeln(
     raender: Optional[str] = None,
     linksbuendig: Optional[bool] = None,
     silbentrennung: Optional[bool] = None,
+    literatur_aus: bool = False,
     vorschau: bool = False,
 ) -> bool:
     """Führt die komplette Umwandlung einer Text-/RTF-Datei in ein PDF durch."""
@@ -194,6 +197,7 @@ def datei_umwandeln(
                 bilder=bilder,
                 schrift_arg=schrift,
                 zielsprache=zielsprache,
+                literatur_aus=literatur_aus,
             )
         else:
             typst_quelltext = standard_typst_erzeugen(
@@ -209,6 +213,7 @@ def datei_umwandeln(
                 raender=raender,
                 linksbuendig=linksbuendig,
                 silbentrennung=silbentrennung,
+                literatur_aus=literatur_aus,
             )
     except Exception as fehler:
         drucke_fehler(abs_eingabe, "Fehler beim Verarbeiten der Quelldatei.", str(fehler))
@@ -241,7 +246,8 @@ def _parser_erstellen() -> argparse.ArgumentParser:
     parser.add_argument("-a", "--autor", dest="autor", default=None)
     parser.add_argument("-t", "--titel", dest="titel", default=None)
     parser.add_argument("-d", "--datum", dest="datum", default=None)
-    parser.add_argument("-l", "--sprache", dest="zielsprache", default=None)
+    parser.add_argument("-L", "--sprache", dest="zielsprache", default=None)
+    parser.add_argument("-l", "--literatur-aus", dest="literatur_aus", action="store_true", default=False)
     parser.add_argument("-o", "--ausgabe", dest="ausgabe", default=None)
     parser.add_argument("--flattersatz", "--links", "--left", dest="linksbuendig", action="store_true", default=None)
     parser.add_argument("--blocksatz", "--justify", dest="linksbuendig", action="store_false")
@@ -294,6 +300,7 @@ def hauptprogramm(argv: Optional[List[str]] = None) -> int:
         raender=args.raender,
         linksbuendig=args.linksbuendig,
         silbentrennung=args.silbentrennung,
+        literatur_aus=args.literatur_aus,
         vorschau=args.vorschau,
     )
     return 0 if erfolg else 1

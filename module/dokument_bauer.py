@@ -392,6 +392,7 @@ def _inhalt_und_quellen_vorbereiten(
     zeilenabstand: str,
     bilder: Optional[List[str]],
     zielsprache: Optional[str],
+    literatur_aus: bool = False,
 ) -> Tuple[str, str, Optional[str], Optional[str], List[str], List[str], Optional[str], bool, bool, str, str]:
     """Bereitet Textkörper, bereinigte Metadaten, URLs, Quellen und Rohtext gemeinsam für Standard und APA auf."""
     datei_titel, datei_autor = titel_und_autor_aus_dateiname(basisname)
@@ -421,6 +422,7 @@ def _inhalt_und_quellen_vorbereiten(
             fmt=fmt,
             zeilenabstand=zeilenabstand,
             ueberschrift_schrift=ueberschrift_schrift,
+            literatur_aus=literatur_aus,
         )
         roh_titel = titel or datei_titel or basisname
         ziel_autor = autor or datei_autor or gefundener_autor or standard_autor
@@ -465,6 +467,7 @@ def _inhalt_und_quellen_vorbereiten(
             titel_schrift=titel_schrift,
             ueberschrift_schrift=ueberschrift_schrift,
             fmt=fmt,
+            literatur_aus=literatur_aus,
         )
         klartext_kontext = rohtext
 
@@ -494,6 +497,7 @@ def apa_typst_erzeugen(
     schrift_arg: Optional[str] = None,
     bilder: Optional[List[str]] = None,
     zielsprache: Optional[str] = None,
+    literatur_aus: bool = False,
 ) -> str:
     """Erstellt den vollständigen Typst-Quelltext für ein APA-7-Dokument."""
     abs_eingabe = os.path.abspath(eingabepfad)
@@ -529,6 +533,7 @@ def apa_typst_erzeugen(
         zeilenabstand="1.15em",
         bilder=bilder,
         zielsprache=zielsprache,
+        literatur_aus=literatur_aus,
     )
 
     effektive_sprache = _effektive_sprache_ermitteln(
@@ -542,7 +547,7 @@ def apa_typst_erzeugen(
     standard_bib_titel, _, _, _ = _sprach_beschriftungen(effektive_sprache)
     end_bib_titel = bib_ueberschrift or ("References" if effektive_sprache == "en" else standard_bib_titel)
 
-    apa_quellen = literaturverzeichnis_typst(
+    apa_quellen = "" if literatur_aus else literaturverzeichnis_typst(
         urls=urls,
         explizite_eintraege=explizite_bib,
         bib_titel=end_bib_titel,
@@ -642,6 +647,7 @@ def standard_typst_erzeugen(
     raender: Optional[str] = None,
     linksbuendig: Optional[bool] = None,
     silbentrennung: Optional[bool] = None,
+    literatur_aus: bool = False,
 ) -> str:
     """Erstellt den vollständigen Typst-Quelltext für br3, atk1, atk2, atk3, br1 und br2."""
     abs_eingabe = os.path.abspath(eingabepfad)
@@ -704,6 +710,7 @@ def standard_typst_erzeugen(
         zeilenabstand=end_abstand,
         bilder=bilder,
         zielsprache=zielsprache,
+        literatur_aus=literatur_aus,
     )
 
     margin_x, margin_y, nutzbreite_mm = _raender_aufloesen(fmt, raender)
@@ -724,7 +731,7 @@ def standard_typst_erzeugen(
     end_blocksatz = bool(profil.get("blocksatz", True)) if linksbuendig is None else (not linksbuendig)
     end_silbentrennung = bool(profil.get("silbentrennung", True)) if silbentrennung is None else bool(silbentrennung)
 
-    literatur_typst = literaturverzeichnis_typst(
+    literatur_typst = "" if literatur_aus else literaturverzeichnis_typst(
         urls=urls,
         explizite_eintraege=explizite_bib,
         bib_titel=end_bib_titel,

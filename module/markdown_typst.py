@@ -459,10 +459,11 @@ def textkoerper_zu_typst(
     titel_schrift: Optional[str] = None,
     ueberschrift_schrift: Optional[str] = None,
     fmt: str = STANDARD_FORMAT,
+    literatur_aus: bool = False,
 ) -> Tuple[str, List[str], List[str], Optional[str], bool]:
     """Parst reine Text- und Markdownzeilen in Typst-Elemente samt Quellen- und Bilderfassung."""
     gesamter_rohtext = "\n".join(rohzeilen)
-    alle_urls = urls_aus_text_extrahieren(gesamter_rohtext)
+    alle_urls = [] if literatur_aus else urls_aus_text_extrahieren(gesamter_rohtext)
 
     bib_exakt_re = re.compile(rf"^(?:{BIBLIOGRAFIE_WOERTER_MUSTER})\b:?\s*$", re.IGNORECASE)
     bib_praefix_re = re.compile(rf"^({BIBLIOGRAFIE_WOERTER_MUSTER})\b:?\s+(.+)$", re.IGNORECASE)
@@ -496,7 +497,7 @@ def textkoerper_zu_typst(
 
         ist_eingerueckt = zeile.startswith(("\t", "  ")) or (len(zeile) > len(zeile.lstrip()) and bool(s))
 
-        if bib_exakt_re.match(s):
+        if not literatur_aus and bib_exakt_re.match(s):
             _absatz_abschliessen()
             absaetze.append({
                 "text": s,
@@ -508,7 +509,7 @@ def textkoerper_zu_typst(
             leerzeilen_zaehler = 0
             continue
 
-        m_pref = bib_praefix_re.match(s)
+        m_pref = None if literatur_aus else bib_praefix_re.match(s)
         if m_pref:
             _absatz_abschliessen()
             absaetze.append({
@@ -662,8 +663,8 @@ def textkoerper_zu_typst(
             continue
 
         # 5. Explizite Literaturverzeichnis-Überschrift
-        m_bib_kopf = bib_praefix_re.match(flachtext)
-        if bib_exakt_re.match(flachtext) or m_bib_kopf:
+        m_bib_kopf = None if literatur_aus else bib_praefix_re.match(flachtext)
+        if not literatur_aus and (bib_exakt_re.match(flachtext) or m_bib_kopf):
             im_literaturverzeichnis = True
             erstes_wort = flachtext.split()[0].rstrip(":").strip()
             if erstes_wort.isupper() and len(erstes_wort) > 3:
@@ -740,7 +741,7 @@ def textkoerper_zu_typst(
 
         # 7. Zitate / Quellen im Literaturverzeichnis oder isolierte Quellblöcke
         alle_sind_quellen = bool(zeilen_im_absatz and all(_ist_reine_quellzeile(z) for z in zeilen_im_absatz))
-        if im_literaturverzeichnis or ist_apa_zitat(flachtext) or alle_sind_quellen:
+        if not literatur_aus and (im_literaturverzeichnis or ist_apa_zitat(flachtext) or alle_sind_quellen):
             # Hinweis: Isolierte URL/Zitatzeilen mitten im Text vermerken wir fürs Quellenverzeichnis,
             # setzen aber im_literaturverzeichnis NICHT dauerhaft auf True, damit Fließtext danach nicht verloren geht!
             kandidat_zeilen = [z.strip() for z in zeilen_im_absatz if z.strip()]
