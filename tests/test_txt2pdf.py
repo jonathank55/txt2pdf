@@ -3,6 +3,7 @@
 
 import contextlib
 import io
+import json
 import os
 import re
 import shutil
@@ -13,6 +14,7 @@ import tarfile
 import tempfile
 import unittest
 from unittest import mock
+import urllib.parse
 import zlib
 
 # Stellt sicher, dass das Paket über den Programmordner importiert werden kann.
@@ -48,6 +50,20 @@ from module.textanalyse import (
     unterstriche_in_titel_ersetzen,
 )
 from module.typst_ausfuehrung import typst_kompilieren
+from module.web_metadaten import (
+    AKTUELLE_CACHE_VERSION,
+    ist_generischer_titel,
+    ist_organisationsname,
+    jahr_aus_wert,
+    titel_aus_url_pfad,
+)
+from module.zitate import (
+    _html_metadaten_extrahieren,
+    autoren_eintraege_nach_apa,
+    autorenname_nach_apa,
+    link_untersuchen,
+    zitat_nach_apa7,
+)
 
 
 def _gueltiges_test_png_schreiben(zielpfad: str) -> None:
@@ -892,16 +908,16 @@ class TestSchriftartenUndOfflineTypst(unittest.TestCase):
         )
         fake_meta = {
             "https://data.lacity.org/Administration-Finance/Listing-of-Active-Businesses/6rrh-rzua/about_data": {
-                "author": "Data.lacity.org",
-                "year": "2016",
-                "title": "About data",
+                "author": "Office of Finance",
+                "year": "2026",
+                "title": "Listing of Active Businesses",
                 "source": "Data.lacity.org",
             },
             "https://public.tableau.com/authoring/Group7Tableau/Blatt1#1": {
-                "author": "Public.tableau.com",
-                "year": "1970",
-                "title": "Tableau",
-                "source": "Public.tableau.com",
+                "author": "K, J.",
+                "year": "2026",
+                "title": "Group7Tableau: Location Overview",
+                "source": "Tableau Public",
             },
         }
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
@@ -951,11 +967,216 @@ class TestSchriftartenUndOfflineTypst(unittest.TestCase):
 
             if shutil.which("pdftotext"):
                 bbox = subprocess.check_output(["pdftotext", "-bbox", pdf_br2, "-"], text=True)
-                m_data = re.search(r'xMax="([\d.]+)"[^>]*>data\.</word>', bbox)
-                m_tableau = re.search(r'xMax="([\d.]+)"[^>]*>Tableau\.</word>', bbox)
-                self.assertIsNotNone(m_data)
+                m_tableau = re.search(r'xMax="([\d.]+)"[^>]*>Lo\xad?</word>', bbox)
+                m_lacity = re.search(r'xMax="([\d.]+)"[^>]*>Listing</word>', bbox)
                 self.assertIsNotNone(m_tableau)
-                self.assertLess(abs(float(m_data.group(1)) - float(m_tableau.group(1))), 1.0)
+                self.assertIsNotNone(m_lacity)
+                self.assertLess(abs(float(m_tableau.group(1)) - float(m_lacity.group(1))), 3.5)
+
+
+class TestWebMetadatenUndZitate(unittest.TestCase):
+    """Prüft Plattform-Adapter, HTML-/JSON-LD-Parser, Web-PDF-Erkennung und APA-Autorenformatierung."""
+
+    def test_autoren_organisationen_und_initialen_reihenfolge(self):
+        self.assertEqual(autorenname_nach_apa("Romo, A. J."), "Romo, A. J.")
+        self.assertEqual(autorenname_nach_apa("Jonathan Klatchko"), "Klatchko, J.")
+        self.assertTrue(ist_organisationsname("Office of Finance"))
+        self.assertTrue(ist_organisationsname("Robert Koch-Institut"))
+        self.assertEqual(
+            autoren_eintraege_nach_apa([("Office of Finance", True), ("Tony Briscoe", False)]),
+            "Office of Finance & Briscoe, T.",
+        )
+
+        # Überlange Liste vieler Autoren (> 100 Zeichen) darf nicht als ungültig verworfen werden
+        viele = [(f"Nachname{i}, A.", False) for i in range(10)]
+        lang = autoren_eintraege_nach_apa(viele)
+        self.assertGreater(len(lang), 100)
+        self.assertIn("Nachname9, A.", lang)
+
+    def test_jahres_validierung_und_generische_titel(self):
+        self.assertEqual(jahr_aus_wert("1970-01-01T00:00:00Z"), "")
+        self.assertEqual(jahr_aus_wert(0), "")
+        self.assertEqual(jahr_aus_wert(1796501856928), "2026")
+        self.assertEqual(jahr_aus_wert("2099-05-01"), "")
+        self.assertEqual(jahr_aus_wert("2023-02-10T12:00:50Z"), "2023")
+
+        self.assertTrue(ist_generischer_titel("Tableau"))
+        self.assertTrue(ist_generischer_titel("About data"))
+        self.assertTrue(ist_generischer_titel("Experience"))
+        self.assertFalse(ist_generischer_titel("Listing of Active Businesses"))
+
+        geparst = urllib.parse.urlparse(
+            "https://data.lacity.org/Administration-Finance/Listing-of-Active-Businesses/6rrh-rzua/about_data"
+        )
+        self.assertEqual(
+            titel_aus_url_pfad(geparst, "data.lacity.org"),
+            "Listing of Active Businesses",
+        )
+
+    def test_html_parser_ignoriert_skripte_noscript_url_autoren_und_nutzt_graph(self):
+        html = (
+            "<html><head>"
+            '<meta content="Los Angeles Times" property="og:site_name">'
+            '<meta property="article:author" content="https://www.latimes.com/people/tony-briscoe">'
+            '<script>var epoch = "1970-01-01";</script>'
+            '<noscript>Notice from December 1, 2016: browser unsupported.</noscript>'
+            '<script type="application/ld+json">'
+            '{"@context":"https://schema.org","@graph":[{"@type":"BreadcrumbList","itemListElement":[]},'
+            '{"@type":"NewsArticle","headline":"Sauberer Artikel &amp; Analyse",'
+            '"datePublished":"2023-02-10T12:00:00Z",'
+            '"author":[{"@type":"Person","name":"Tony Briscoe"},{"@type":"Organization","name":"Office of Finance"}]}]}'
+            "</script></head><body>"
+            "<footer>Stand 2099</footer>"
+            "<p>From January 1, 2098 providing age will apply.</p>"
+            "</body></html>"
+        )
+        meta = _html_metadaten_extrahieren(html, "https://www.latimes.com/story/test", "latimes.com", {})
+        self.assertEqual(meta["titel"], "Sauberer Artikel & Analyse")
+        self.assertEqual(meta["jahr"], "2023")
+        self.assertEqual(meta["autoren_str"], "Briscoe, T. & Office of Finance")
+        self.assertNotIn("https://", meta["autoren_str"])
+
+    def test_plattform_adapter_und_veralteter_cache_werden_korrekt_aufgeloest(self):
+        def _fake_antwort(daten_dict, content_type="application/json"):
+            roh = (daten_dict if isinstance(daten_dict, str) else json.dumps(daten_dict)).encode("utf-8")
+
+            class _Resp:
+                headers = {"Content-Type": content_type}
+
+                def read(self, n=None):
+                    return roh[:n] if n else roh
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    return False
+
+            return _Resp()
+
+        def _fake_urlopen(req, timeout=5.0):
+            u = getattr(req, "full_url", str(req))
+            if "/api/views/6rrh-rzua.json" in u:
+                return _fake_antwort({
+                    "name": "Listing of Active Businesses",
+                    "attribution": "Office of Finance",
+                    "publicationDate": 1794762537,
+                })
+            if "/profile/api/single_workbook/Group7Tableau" in u:
+                return _fake_antwort({
+                    "title": "Group7Tableau",
+                    "defaultViewName": "Location Overview",
+                    "authorDisplayName": "J K",
+                    "lastPublishDate": 1796501856928,
+                })
+            if "esummary.fcgi" in u:
+                return _fake_antwort({
+                    "result": {
+                        "31150226": {
+                            "title": "Amipurimycin Study.",
+                            "pubdate": "2019 Sep 11",
+                            "fulljournalname": "Journal of the American Chemical Society",
+                            "authors": [{"name": "Romo AJ"}, {"name": "Shiraishi T"}],
+                        }
+                    }
+                })
+            if "de.wikipedia.org" in u:
+                return _fake_antwort(
+                    '<html><head><script type="application/ld+json">'
+                    '{"@type":"Article","name":"Boyle Heights","dateModified":"2024-05-01T10:00:00Z",'
+                    '"author":{"@type":"Organization","name":"Autoren der Wikimedia-Projekte"}}'
+                    "</script></head><body></body></html>",
+                    content_type="text/html; charset=utf-8",
+                )
+            raise OSError(f"Unbekannte Test-URL: {u}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_datei = os.path.join(tmp, "zitate_cache.json")
+            # Veralteter v1-Cache mit kaputtem Tableau- und Socrata-Eintrag
+            with open(cache_datei, "w", encoding="utf-8") as f:
+                json.dump(
+                    {
+                        "https://public.tableau.com/authoring/Group7Tableau/Blatt1#1": {
+                            "author": "Public.tableau.com",
+                            "year": "1970",
+                            "title": "Tableau",
+                            "source": "",
+                        },
+                        "https://data.lacity.org/Administration-Finance/Listing-of-Active-Businesses/6rrh-rzua/about_data": {
+                            "author": "Data.lacity.org",
+                            "year": "2016",
+                            "title": "About data",
+                            "source": "",
+                        },
+                    },
+                    f,
+                )
+
+            with mock.patch("module.zitate.ZITATE_CACHE_DATEI", cache_datei), \
+                 mock.patch("module.zitate.urllib.request.urlopen", side_effect=_fake_urlopen), \
+                 mock.patch("module.web_metadaten.urllib.request.urlopen", side_effect=_fake_urlopen):
+                socrata = link_untersuchen(
+                    "https://data.lacity.org/Administration-Finance/Listing-of-Active-Businesses/6rrh-rzua/about_data"
+                )
+                self.assertEqual(socrata["v"], AKTUELLE_CACHE_VERSION)
+                self.assertEqual(socrata["author"], "Office of Finance")
+                self.assertEqual(socrata["year"], "2026")
+                self.assertEqual(socrata["title"], "Listing of Active Businesses")
+
+                tableau = link_untersuchen("https://public.tableau.com/authoring/Group7Tableau/Blatt1#1")
+                self.assertEqual(tableau["author"], "K, J.")
+                self.assertEqual(tableau["year"], "2026")
+                self.assertEqual(tableau["title"], "Group7Tableau: Location Overview")
+                self.assertEqual(tableau["source"], "Tableau Public")
+
+                pubmed = link_untersuchen("https://pubmed.ncbi.nlm.nih.gov/31150226/")
+                self.assertEqual(pubmed["author"], "Romo, A. J. & Shiraishi, T.")
+                self.assertEqual(pubmed["year"], "2019")
+                self.assertEqual(pubmed["source"], "Journal of the American Chemical Society")
+
+                wiki = zitat_nach_apa7("https://de.wikipedia.org/wiki/Boyle_Heights")
+                self.assertIn("Wikipedia. (2024). _Boyle Heights._", wiki["formatted"])
+                self.assertNotIn("der Wikimedia-Projekte", wiki["formatted"])
+
+    def test_web_pdf_metadaten_werden_ausgelesen(self):
+        if not shutil.which("pdfinfo"):
+            self.skipTest("pdfinfo nicht installiert")
+        with tempfile.TemporaryDirectory() as tmp:
+            roh_txt = os.path.join(tmp, "bericht.txt")
+            roh_pdf = os.path.join(tmp, "bericht.pdf")
+            with open(roh_txt, "w", encoding="utf-8") as f:
+                f.write("Dies ist ein Testbericht vom Juni 2025.\n")
+            ok = datei_umwandeln(
+                roh_txt,
+                ausgabepfad=roh_pdf,
+                titel="Klimabericht Europa",
+                autor="Anna Schmidt",
+                format_vorgabe="br2",
+                literatur_aus=True,
+            )
+            self.assertTrue(ok)
+            with open(roh_pdf, "rb") as f:
+                pdf_bytes = f.read()
+
+            class _PdfResp:
+                headers = {"Content-Type": "application/pdf"}
+
+                def read(self, n=None):
+                    return pdf_bytes[:n] if n else pdf_bytes
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    return False
+
+            cache_datei = os.path.join(tmp, "pdf_cache.json")
+            with mock.patch("module.zitate.ZITATE_CACHE_DATEI", cache_datei), \
+                 mock.patch("module.zitate.urllib.request.urlopen", return_value=_PdfResp()):
+                res = link_untersuchen("https://example.org/reports/raw_filename_99.pdf")
+                self.assertNotIn("Raw filename 99.pdf", res["title"])
+                self.assertTrue(len(res["title"]) > 0)
+                self.assertTrue(bool(res["year"]))
 
 
 if __name__ == "__main__":

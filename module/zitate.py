@@ -7,7 +7,8 @@ import json
 import os
 import re
 import threading
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -19,6 +20,20 @@ from .markdown_typst import (
     url_bereinigen,
 )
 from .textanalyse import isbn_bereinigen, isbns_extrahieren
+from .web_metadaten import (
+    AKTUELLE_CACHE_VERSION,
+    _HtmlMetadatenParser,
+    _json_ld_auswerten,
+    _oembed_abrufen,
+    ist_generischer_titel,
+    ist_gueltiger_autor_name,
+    ist_organisationsname,
+    jahr_aus_wert,
+    plattform_metadaten_abrufen,
+    titel_aus_url_pfad,
+    titel_von_plattform_zusatz_bereinigen,
+    web_pdf_metadaten_extrahieren,
+)
 
 _CACHE_SPERRE = threading.Lock()
 
@@ -51,7 +66,7 @@ def zitate_cache_speichern(cache: Dict[str, dict]) -> None:
 
 def autorenname_nach_apa(rohname: str) -> str:
     """Wandelt einen Personennamen in das APA-Format 'Nachname, I.' um."""
-    s = unescape(rohname).strip().rstrip(".,;:")
+    s = unescape(rohname).strip().rstrip(",;:")
     s = re.sub(r"^(?:Prof\.|Dr\.|PD|Dipl\.-[A-Za-z]+|M\.Sc\.|B\.Sc\.|Dr\. med\.)\s+", "", s, flags=re.I).strip()
     if not s:
         return ""
@@ -59,9 +74,12 @@ def autorenname_nach_apa(rohname: str) -> str:
         teile = [p.strip() for p in s.split(",", 1)]
         nachname = teile[0]
         vorname = teile[1]
-        vornamen = [t for t in vorname.split() if t and not t.endswith(".")]
-        initialen_alt = [t for t in vorname.split() if t and t.endswith(".")]
-        initialen = " ".join([f"{t[0]}." for t in vornamen] + initialen_alt)
+        initialen_teile = []
+        for t in vorname.split():
+            if not t:
+                continue
+            initialen_teile.append(t if t.endswith(".") else f"{t[0]}.")
+        initialen = " ".join(initialen_teile)
         return f"{nachname}, {initialen}".strip()
 
     woerter = s.split()
@@ -81,15 +99,18 @@ def autorenname_nach_apa(rohname: str) -> str:
     return f"{nachname}, {initialen}".strip()
 
 
-def autorenliste_nach_apa(autoren: List[str]) -> str:
-    """Formatiert eine Liste von Autoren gemäß APA 7."""
+def autoren_eintraege_nach_apa(autoren_eintraege: List[Tuple[str, bool]]) -> str:
+    """Formatiert (Name, ist_Organisation)-Einträge gemäß APA 7 ohne Organisationsnamen zu kürzen."""
     bereinigt: List[str] = []
     gesehen = set()
-    for a in autoren:
-        apa = autorenname_nach_apa(a)
-        if apa and apa.lower() not in gesehen:
-            gesehen.add(apa.lower())
-            bereinigt.append(apa)
+    for rohname, ist_org in autoren_eintraege:
+        sauber = unescape(str(rohname or "")).strip().rstrip(",;:")
+        if not ist_gueltiger_autor_name(sauber):
+            continue
+        formatiert = sauber if (ist_org or ist_organisationsname(sauber)) else autorenname_nach_apa(sauber)
+        if formatiert and formatiert.lower() not in gesehen:
+            gesehen.add(formatiert.lower())
+            bereinigt.append(formatiert)
     if not bereinigt:
         return ""
     if len(bereinigt) == 1:
@@ -99,75 +120,21 @@ def autorenliste_nach_apa(autoren: List[str]) -> str:
     return ", ".join(bereinigt[:19]) + ", ... " + bereinigt[-1]
 
 
+def autorenliste_nach_apa(autoren: List[str]) -> str:
+    """Formatiert eine Liste von Autoren gemäß APA 7."""
+    return autoren_eintraege_nach_apa([(a, ist_organisationsname(a)) for a in autoren])
+
+
 def _ist_ungueltiger_autor(autor: Optional[str]) -> bool:
     if not autor:
         return True
-    a_klein = autor.lower().strip().rstrip(".")
-    if a_klein in ("doi.org", "dx.doi.org", "doi", "crossref", "datacite", "o. a.", "ohne autor", "n. a.", "untitled", "unknown"):
-        return True
-    return bool(re.match(r"^10\.\d{4,9}/", a_klein))
+    text = str(autor).strip()
+    max_len = 1500 if ("," in text or " & " in text or "... " in text) else 120
+    return not ist_gueltiger_autor_name(text, max_laenge=max_len)
 
 
 def _ist_ungueltiger_titel(titel: Optional[str]) -> bool:
-    if not titel:
-        return True
-    t_klein = titel.strip().rstrip(".").lower()
-    if t_klein in ("untitled", "ohne titel", "doi.org", "dx.doi.org"):
-        return True
-    return bool(re.match(r"^(?:s\d{4,5}|\d{4,6}\.\d+|10\.\d{4,9})", t_klein))
-
-
-def _autoren_aus_json_ld(html_text: str) -> List[str]:
-    autoren: List[str] = []
-    skripte = re.findall(r"<script[^>]+type=[\'\"]application/ld\+json[\'\"][^>]*>(.*?)</script>", html_text, re.I | re.S)
-    for s in skripte:
-        try:
-            daten = json.loads(s.strip())
-            eintraege = daten if isinstance(daten, list) else [daten]
-            for eintrag in eintraege:
-                if not isinstance(eintrag, dict):
-                    continue
-                auth = eintrag.get("author") or eintrag.get("creator")
-                if isinstance(auth, list):
-                    for a in auth:
-                        if isinstance(a, dict) and a.get("name"):
-                            autoren.append(str(a["name"]))
-                        elif isinstance(a, str):
-                            autoren.append(a)
-                elif isinstance(auth, dict) and auth.get("name"):
-                    autoren.append(str(auth["name"]))
-                elif isinstance(auth, str):
-                    autoren.append(auth)
-        except Exception:
-            pass
-    return autoren
-
-
-def _autoren_aus_html(html_text: str) -> List[str]:
-    autoren: List[str] = []
-    gesehen = set()
-
-    for a in _autoren_aus_json_ld(html_text):
-        a_sauber = a.strip()
-        if a_sauber and a_sauber.lower() not in gesehen:
-            gesehen.add(a_sauber.lower())
-            autoren.append(a_sauber)
-
-    meta_muster = [
-        r"<meta[^>]+(?:name|property)=[\'\"](?:citation_author|dc\.creator|author|article:author|dc\.contributor\.author|byl|sailthru\.author|parsely-author)[\'\"][^>]+content=[\'\"]([^\'\"]+)[\'\"]",
-        r"<meta[^>]+content=[\'\"]([^\'\"]+)[\'\"][^>]+(?:name|property)=[\'\"](?:citation_author|dc\.creator|author|article:author|dc\.contributor\.author)[\'\"]",
-    ]
-    stopp = ("redaktion", "admin", "editorial", "team", "verlag", "press")
-    for pat in meta_muster:
-        for m in re.finditer(pat, html_text, re.I):
-            wert = unescape(m.group(1)).strip()
-            teile = [sp.strip() for sp in wert.split(";") if sp.strip()] if ";" in wert else [wert]
-            for sp in teile:
-                if sp and sp.lower() not in gesehen and len(sp) <= 80:
-                    if not any(sw in sp.lower() for sw in stopp):
-                        gesehen.add(sp.lower())
-                        autoren.append(sp)
-    return autoren
+    return ist_generischer_titel(titel)
 
 
 def _strukturierte_autoren_formatieren(autoren_daten: List[dict], familien_feld: str, vorname_feld: str) -> str:
@@ -222,12 +189,14 @@ def doi_metadaten_abrufen(doi_str: str, saubere_url: str) -> Optional[Dict[str, 
             quelle = daten.get("container-title") or daten.get("publisher") or ""
             if isinstance(quelle, list):
                 quelle = quelle[0] if quelle else ""
+            titel = unescape(titel).strip()
+            quelle_sauber = unescape(str(quelle)).strip()
             if titel and not _ist_ungueltiger_titel(titel):
                 return {
                     "author": auth_str if not _ist_ungueltiger_autor(auth_str) else "",
                     "year": jahr,
                     "title": titel,
-                    "source": str(quelle),
+                    "source": quelle_sauber,
                     "url": saubere_url,
                 }
     except Exception:
@@ -252,12 +221,14 @@ def doi_metadaten_abrufen(doi_str: str, saubere_url: str) -> Optional[Dict[str, 
                 jahr = str(datum_info["date-parts"][0][0])
             container = daten.get("container-title", [])
             quelle = container[0] if container else daten.get("publisher", "")
+            titel = unescape(titel).strip()
+            quelle_sauber = unescape(str(quelle)).strip()
             if titel and not _ist_ungueltiger_titel(titel):
                 return {
                     "author": auth_str if not _ist_ungueltiger_autor(auth_str) else "",
                     "year": jahr,
                     "title": titel,
-                    "source": str(quelle),
+                    "source": quelle_sauber,
                     "url": saubere_url,
                 }
     except Exception:
@@ -275,7 +246,8 @@ def doi_metadaten_abrufen(doi_str: str, saubere_url: str) -> Optional[Dict[str, 
             titel = str(titel_liste[0].get("title", "")) if titel_liste else ""
             auth_str = _strukturierte_autoren_formatieren(daten.get("creators", []), "familyName", "givenName")
             jahr = str(daten.get("publicationYear") or "")
-            quelle = str(daten.get("publisher") or "")
+            quelle = unescape(str(daten.get("publisher") or "")).strip()
+            titel = unescape(titel).strip()
             if titel and not _ist_ungueltiger_titel(titel):
                 return {
                     "author": auth_str if not _ist_ungueltiger_autor(auth_str) else "",
@@ -451,8 +423,160 @@ def isbn_metadaten_abrufen(isbn_str: str) -> Optional[Dict[str, Any]]:
     return None
 
 
+def _html_metadaten_extrahieren(
+    html: str,
+    saubere_url: str,
+    domain: str,
+    inst_karte: Dict[str, str],
+) -> Dict[str, Any]:
+    """Liest Titel, Autoren, Publikationsjahr und Seitenname strukturell aus HTML-Code aus."""
+    wiki_modus = domain.endswith("wikipedia.org")
+    parser = _HtmlMetadatenParser()
+    try:
+        parser.feed(html)
+        parser.close()
+    except Exception:
+        pass
+
+    # Wissenschaftliche Seiten mit eingebetteter DOI bevorzugt über DOI-Register auflösen
+    cit_dois = parser.meta.get("citation_doi", [])
+    if cit_dois:
+        doi_res = doi_metadaten_abrufen(cit_dois[0], saubere_url)
+        if doi_res and doi_res.get("title"):
+            return {
+                "titel": doi_res["title"],
+                "autoren_str": doi_res.get("author", ""),
+                "jahr": doi_res.get("year", ""),
+                "quelle": doi_res.get("source", ""),
+            }
+
+    json_ld = _json_ld_auswerten(parser.json_ld_bloecke, wiki_modus=wiki_modus)
+
+    def _meta_erster(*schluessel: str) -> str:
+        for s in schluessel:
+            for val in parser.meta.get(s, []):
+                if val.strip():
+                    return val.strip()
+        return ""
+
+    # 1. Titel
+    titel = ""
+    titel_kandidaten = [
+        _meta_erster("citation_title"),
+        _meta_erster("dc.title", "dcterms.title"),
+        _meta_erster("og:title"),
+        _meta_erster("twitter:title"),
+        str(json_ld.get("titel") or ""),
+        parser.title,
+    ] + list(parser.h1_kandidaten)
+    for k in titel_kandidaten:
+        if k and not ist_generischer_titel(k):
+            titel = k
+            break
+
+    # 2. Seitenname / Quelle
+    seitenname = (
+        inst_karte.get(domain)
+        or _meta_erster("citation_journal_title", "citation_publisher")
+        or str(json_ld.get("quelle") or "")
+        or _meta_erster("og:site_name", "dc.publisher", "dcterms.publisher")
+        or domain.capitalize()
+    )
+    if domain in ("doi.org", "dx.doi.org", "crossref.org"):
+        seitenname = ""
+    if wiki_modus:
+        seitenname = "Wikipedia"
+
+    # 3. Autoren
+    autoren_liste: List[Tuple[str, bool]] = []
+    cit_autoren = [a.strip() for a in parser.meta.get("citation_author", []) if ist_gueltiger_autor_name(a)]
+    if cit_autoren:
+        autoren_liste = [(a, ist_organisationsname(a)) for a in cit_autoren]
+    elif json_ld.get("autoren"):
+        autoren_liste = list(json_ld["autoren"])
+    else:
+        gesehen_a = set()
+        for schl in ("dc.creator", "dcterms.creator", "author", "article:author", "dc.contributor.author", "byl", "sailthru.author", "parsely-author"):
+            for roh in parser.meta.get(schl, []):
+                for teil in (roh.split(";") if ";" in roh else [roh]):
+                    sauber_a = teil.strip()
+                    if ist_gueltiger_autor_name(sauber_a) and sauber_a.lower() not in gesehen_a:
+                        gesehen_a.add(sauber_a.lower())
+                        autoren_liste.append((sauber_a, ist_organisationsname(sauber_a)))
+
+    # 4. Jahr (Meta/JSON-LD/<time> strikt vor bereinigtem Body-Text)
+    jahr = ""
+    for k in (
+        parser.meta.get("citation_publication_date", [])
+        + parser.meta.get("citation_date", [])
+        + parser.meta.get("citation_online_date", [])
+    ):
+        jahr = jahr_aus_wert(k, min_jahr=1991)
+        if jahr:
+            break
+
+    if not jahr and json_ld.get("jahr"):
+        jahr = str(json_ld["jahr"])
+
+    if not jahr:
+        meta_datums_schluessel = (
+            ("article:modified_time", "og:updated_time", "dcterms.modified", "article:published_time", "og:published_time", "dc.date")
+            if wiki_modus
+            else (
+                "article:published_time", "og:published_time", "dc.date.issued", "dc.date.created",
+                "dcterms.issued", "dcterms.created", "date", "pubdate", "publishdate", "dc.date",
+                "sailthru.date", "parsely-pub-date", "article:modified_time", "og:updated_time", "dcterms.modified",
+            )
+        )
+        for schl in meta_datums_schluessel:
+            for val in parser.meta.get(schl, []):
+                jahr = jahr_aus_wert(val, min_jahr=1991)
+                if jahr:
+                    break
+            if jahr:
+                break
+
+    if not jahr:
+        for dt_attr, dt_txt in parser.times:
+            jahr = jahr_aus_wert(dt_attr, min_jahr=1991) or jahr_aus_wert(dt_txt, min_jahr=1991)
+            if jahr:
+                break
+
+    if not jahr and parser.sichtbarer_text_teile:
+        sichtbar = " ".join(parser.sichtbarer_text_teile)
+        for muster in (
+            r"\b(?:Stand|Datum|Veröffentlicht|Aktualisiert|Published|Updated|Last modified)\s*:?\s*([^\n]{4,35})",
+            r"\b(\d{1,2}\.?\s*(?:Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember|Jan|Feb|Mär|Apr|Mai|Jun|Jul|Aug|Sep|Okt|Nov|Dez)\.?\s*(?:19|20)\d{2})\b",
+            r"\b((?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s*(?:19|20)\d{2})\b",
+            r"\b((?:19|20)\d{2}[-/](?:0[1-9]|1[0-2])[-/](?:0[1-9]|[12]\d|3[01])|(?:0[1-9]|[12]\d|3[01])\.(?:0[1-9]|1[0-2])\.(?:19|20)\d{2})\b",
+        ):
+            m_txt = re.search(muster, sichtbar, re.I)
+            if m_txt:
+                jahr = jahr_aus_wert(m_txt.group(1), min_jahr=1991)
+                if jahr:
+                    break
+
+    # 5. oEmbed heranziehen, falls Titel oder Autor noch fehlen
+    if parser.oembed_url and (not titel or not autoren_liste):
+        oe = _oembed_abrufen(parser.oembed_url, timeout=3.0)
+        if oe:
+            if not titel and oe.get("titel"):
+                titel = oe["titel"]
+            if not autoren_liste and oe.get("autor"):
+                autoren_liste = [(oe["autor"], ist_organisationsname(oe["autor"]))]
+            if oe.get("quelle") and seitenname == domain.capitalize():
+                seitenname = oe["quelle"]
+
+    return {
+        "titel": titel,
+        "autoren_str": autoren_eintraege_nach_apa(autoren_liste),
+        "jahr": jahr,
+        "quelle": seitenname,
+    }
+
+
 def link_untersuchen(url: str) -> Optional[Dict[str, str]]:
-    """Extrahiert Metadaten für einen Weblink oder eine DOI."""
+    """Extrahiert Metadaten für einen Weblink, ein Web-PDF, eine SPA-Plattform oder eine DOI."""
     saubere_url = url_bereinigen(url)
     if not saubere_url:
         return None
@@ -460,7 +584,18 @@ def link_untersuchen(url: str) -> Optional[Dict[str, str]]:
     cache = zitate_cache_laden()
     if saubere_url in cache:
         eintrag = cache[saubere_url]
-        if eintrag.get("title") and not _ist_ungueltiger_titel(eintrag.get("title")) and not _ist_ungueltiger_autor(eintrag.get("author")):
+        alt_autor = str(eintrag.get("author") or "")
+        alt_titel = str(eintrag.get("title") or "")
+        alt_jahr = str(eintrag.get("year") or "")
+        jahr_ok = (not alt_jahr) or bool(jahr_aus_wert(alt_jahr, min_jahr=1800))
+        if (
+            eintrag.get("v") == AKTUELLE_CACHE_VERSION
+            and alt_titel
+            and not _ist_ungueltiger_titel(alt_titel)
+            and (not alt_autor or not _ist_ungueltiger_autor(alt_autor))
+            and jahr_ok
+            and "&amp;" not in str(eintrag.get("source") or "")
+        ):
             return eintrag
 
     doi_treffer = re.search(r"10\.\d{4,9}/[-._;()/:A-Za-z0-9]+", saubere_url)
@@ -469,6 +604,7 @@ def link_untersuchen(url: str) -> Optional[Dict[str, str]]:
         doi_str = doi_treffer.group(0) if doi_treffer else saubere_url.split("doi.org/")[-1].strip("/")
         doi_meta = doi_metadaten_abrufen(doi_str, saubere_url)
         if doi_meta:
+            doi_meta["v"] = AKTUELLE_CACHE_VERSION  # type: ignore[assignment]
             cache[saubere_url] = doi_meta
             zitate_cache_speichern(cache)
             return doi_meta
@@ -497,6 +633,7 @@ def link_untersuchen(url: str) -> Optional[Dict[str, str]]:
         "bertelsmann-stiftung.de": "Bertelsmann Stiftung",
         "mckinsey.de": "McKinsey & Company",
         "mckinsey.com": "McKinsey & Company",
+        "ipcc.ch": "IPCC",
     }
 
     seitenname = inst_karte.get(domain, domain.capitalize())
@@ -507,103 +644,75 @@ def link_untersuchen(url: str) -> Optional[Dict[str, str]]:
     autor = ""
     jahr = ""
 
-    try:
-        anfrage = urllib.request.Request(
-            saubere_url,
-            headers={"User-Agent": "Mozilla/5.0 (compatible; txt2pdf/2.0)"},
-        )
-        with urllib.request.urlopen(anfrage, timeout=3.5) as antwort:
-            inhaltstyp = antwort.headers.get("Content-Type", "")
-            if "html" in inhaltstyp or "text" in inhaltstyp:
-                html = antwort.read(250000).decode("utf-8", errors="replace")
+    # 1. Spezialisierte Plattform-APIs (Tableau Public, Socrata Open Data, ArcGIS, arXiv, GitHub)
+    plattform_meta = plattform_metadaten_abrufen(saubere_url, domain, timeout=4.0)
+    if plattform_meta:
+        titel = str(plattform_meta.get("titel") or "").strip()
+        autoren_pl = plattform_meta.get("autoren") or []
+        if autoren_pl:
+            autor = autoren_eintraege_nach_apa(autoren_pl)
+        jahr = str(plattform_meta.get("jahr") or "").strip()
+        if plattform_meta.get("quelle"):
+            seitenname = str(plattform_meta["quelle"]).strip()
 
-                og_t = re.search(r'<meta[^>]+property=[\'"]og:title[\'"][^>]+content=[\'"](.*?)[\'"]', html, re.I)
-                if og_t:
-                    titel = og_t.group(1).strip()
-                else:
-                    tm = re.search(r"<title[^>]*>(.*?)</title>", html, re.I | re.S)
-                    if tm:
-                        titel = tm.group(1).strip()
+    # 2. HTTP-Abruf für HTML oder Web-PDFs, falls noch Angaben fehlen
+    if not titel or not jahr or not autor:
+        try:
+            anfrage = urllib.request.Request(
+                saubere_url,
+                headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) txt2pdf/2.0"},
+            )
+            with urllib.request.urlopen(anfrage, timeout=5.0) as antwort:
+                inhaltstyp = antwort.headers.get("Content-Type", "").lower()
+                if "pdf" in inhaltstyp or (geparst.path.lower().endswith(".pdf") and "html" not in inhaltstyp):
+                    pdf_bytes = antwort.read(6_000_000)
+                    pdf_meta = web_pdf_metadaten_extrahieren(pdf_bytes)
+                    if not titel and pdf_meta.get("titel"):
+                        titel = str(pdf_meta["titel"])
+                    if not autor and pdf_meta.get("autoren"):
+                        autor = autoren_eintraege_nach_apa(pdf_meta["autoren"])
+                    if not jahr and pdf_meta.get("jahr"):
+                        jahr = str(pdf_meta["jahr"])
+                elif "html" in inhaltstyp or "text" in inhaltstyp or not inhaltstyp:
+                    html = antwort.read(1_500_000).decode("utf-8", errors="replace")
+                    html_meta = _html_metadaten_extrahieren(html, saubere_url, domain, inst_karte)
+                    if not titel and html_meta.get("titel"):
+                        titel = str(html_meta["titel"])
+                    if not autor and html_meta.get("autoren_str"):
+                        autor = str(html_meta["autoren_str"])
+                    if not jahr and html_meta.get("jahr"):
+                        jahr = str(html_meta["jahr"])
+                    if html_meta.get("quelle") and not plattform_meta:
+                        seitenname = str(html_meta["quelle"])
+        except urllib.error.HTTPError as err:
+            err.close()
+        except Exception:
+            pass
 
-                og_s = re.search(r'<meta[^>]+property=[\'"]og:site_name[\'"][^>]+content=[\'"](.*?)[\'"]', html, re.I)
-                if og_s:
-                    seitenname = unescape(og_s.group(1).strip())
+    if not titel or ist_generischer_titel(titel) or titel.lower().strip() == domain:
+        titel = titel_aus_url_pfad(geparst, domain)
 
-                html_autoren = _autoren_aus_html(html)
-                if html_autoren:
-                    autor = autorenliste_nach_apa(html_autoren)
+    titel = titel_von_plattform_zusatz_bereinigen(titel, seitenname, domain)
 
-                m_json_datum = re.search(r'["\'](?:datePublished|dateCreated|dateModified|uploadDate)["\']\s*:\s*["\'](\d{4})', html, re.I)
-                if m_json_datum:
-                    jahr = m_json_datum.group(1)
+    # Wikipedia nach APA 7 einheitlich unter "Wikipedia" statt "Autoren der Wikimedia-Projekte"
+    if domain.endswith("wikipedia.org"):
+        autor = "Wikipedia"
+        seitenname = ""
 
-                if not jahr:
-                    datums_meta_muster = [
-                        r'<meta[^>]+(?:name|property|itemprop)=[\'"](?:article:published_time|og:published_time|date|pubdate|publishdate|dc\.date|dc\.date\.issued|dc\.date\.created|sailthru\.date|parsely-pub-date|article:modified_time|og:updated_time)[\'"][^>]+content=[\'"](\d{4})',
-                        r'<meta[^>]+content=[\'"](\d{4})[^>]*[\'"][^>]+(?:name|property|itemprop)=[\'"](?:article:published_time|og:published_time|date|pubdate|publishdate|dc\.date)[\'"]',
-                    ]
-                    for pat in datums_meta_muster:
-                        m_m = re.search(pat, html, re.I)
-                        if m_m:
-                            jahr = m_m.group(1)
-                            break
-
-                if not jahr:
-                    m_time = re.search(r'<time[^>]+datetime=[\'"](\d{4})', html, re.I)
-                    if m_time:
-                        jahr = m_time.group(1)
-                    else:
-                        m_tt = re.search(r"<time[^>]*>[^<]*?\b((?:19|20)\d{2})\b[^<]*?</time>", html, re.I)
-                        if m_tt:
-                            jahr = m_tt.group(1)
-
-                if not jahr:
-                    m_de = re.search(
-                        r"\b\d{1,2}\.?\s*(?:Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember|Jan|Feb|Mär|Apr|Mai|Jun|Jul|Aug|Sep|Okt|Nov|Dez)\.?\s*((?:19|20)\d{2})\b",
-                        html,
-                        re.I,
-                    )
-                    if m_de:
-                        jahr = m_de.group(1)
-                    else:
-                        m_en = re.search(
-                            r"\b(?:(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s*((?:19|20)\d{2})|\d{1,2}\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+((?:19|20)\d{2}))\b",
-                            html,
-                            re.I,
-                        )
-                        if m_en:
-                            jahr = m_en.group(1) or m_en.group(2)
-
-                if not jahr:
-                    m_iso = re.search(
-                        r"\b(?:Stand:?\s*|Datum:?\s*|Veröffentlicht:?\s*)?(?:((?:19|20)\d{2})[-/.](?:0[1-9]|1[0-2])[-/.](?:0[1-9]|[12]\d|3[01])|(?:0[1-9]|[12]\d|3[01])\.(?:0[1-9]|1[0-2])\.((?:19|20)\d{2}))\b",
-                        html,
-                        re.I,
-                    )
-                    if m_iso:
-                        jahr = m_iso.group(1) or m_iso.group(2)
-    except Exception:
-        pass
-
-    titel = unescape(titel)
-    if not titel:
-        pfad = geparst.path.strip("/")
-        letztes_seg = pfad.split("/")[-1] if pfad else domain
-        m_slug = re.match(r"^(\d{4})[-_](\d{2})[-_](\d{2})[-_]+(.*)$", letztes_seg)
-        if m_slug:
-            jahr = jahr or m_slug.group(1)
-            letztes_seg = m_slug.group(4)
-        titel = letztes_seg.replace("-", " ").replace("_", " ").capitalize()
-
-    if seitenname:
-        titel = re.sub(r"\s*[\-|–—|]\s*" + re.escape(seitenname) + r".*$", "", titel, flags=re.I).strip()
     if not autor and seitenname and not _ist_ungueltiger_autor(seitenname):
-        autor = seitenname
+        if seitenname.lower().strip() == titel.lower().strip():
+            autor = domain.capitalize()
+            seitenname = ""
+        else:
+            autor = seitenname
+
+    if seitenname and seitenname.lower().strip() == titel.lower().strip():
+        seitenname = ""
 
     if not jahr:
         url_jahr = re.search(r"/((?:19|20)\d{2})(?:[-_/]|$)", saubere_url)
         if url_jahr:
-            jahr = url_jahr.group(1)
+            jahr = jahr_aus_wert(url_jahr.group(1), min_jahr=1991)
 
     if _ist_ungueltiger_autor(autor):
         autor = ""
@@ -611,16 +720,17 @@ def link_untersuchen(url: str) -> Optional[Dict[str, str]]:
         titel = ""
 
     ergebnis = {
-        "author": autor,
+        "v": AKTUELLE_CACHE_VERSION,
+        "author": unescape(autor).strip(),
         "year": jahr,
-        "title": titel,
-        "source": seitenname if (autor and seitenname and autor.lower() != seitenname.lower()) else "",
+        "title": unescape(titel).strip(),
+        "source": unescape(seitenname).strip() if (autor and seitenname and autor.lower() != seitenname.lower()) else "",
         "url": saubere_url,
     }
     if ergebnis["title"]:
-        cache[saubere_url] = ergebnis
+        cache[saubere_url] = ergebnis  # type: ignore[assignment]
         zitate_cache_speichern(cache)
-    return ergebnis
+    return ergebnis  # type: ignore[return-value]
 
 
 def _datum_im_kontext_finden(
