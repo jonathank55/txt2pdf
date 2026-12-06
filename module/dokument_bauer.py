@@ -447,10 +447,22 @@ def _inhalt_und_quellen_vorbereiten(
         dok_datum = datum or gefundenes_datum or standard_datum
         dok_titel, dok_autor = titel_und_autor_bereinigen(roh_titel, ziel_autor, ersatz_autor=datei_autor)
 
-        if gefundener_titel and not titel_stimmt_ueberein(gefundener_titel, dok_titel):
-            koerper_zeilen = [gefundener_titel, ""] + list(koerper_zeilen)
+        roh_zeilen_orig = rohtext.splitlines()
+
+        def _leerzeile_danach(kandidat: str) -> bool:
+            k_norm = kandidat.strip().lower()
+            for idx_r, z in enumerate(roh_zeilen_orig[:12]):
+                z_s = z.strip().lower()
+                if z_s == k_norm or z_s.lstrip("# ").strip() == k_norm:
+                    return idx_r + 1 < len(roh_zeilen_orig) and not roh_zeilen_orig[idx_r + 1].strip()
+            return True
+
         if gefundener_autor and (not dok_autor or gefundener_autor.lower().strip() != dok_autor.lower().strip()):
-            koerper_zeilen = [gefundener_autor, ""] + list(koerper_zeilen)
+            trenner_a = [""] if _leerzeile_danach(gefundener_autor) else []
+            koerper_zeilen = [gefundener_autor] + trenner_a + list(koerper_zeilen)
+        if gefundener_titel and not titel_stimmt_ueberein(gefundener_titel, dok_titel):
+            trenner_t = [""] if _leerzeile_danach(gefundener_titel) else []
+            koerper_zeilen = [gefundener_titel] + trenner_t + list(koerper_zeilen)
 
         if zielsprache:
             trans_ziel = zielsprache.lower().strip()

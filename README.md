@@ -41,17 +41,17 @@ txt2pdf [OPTIONEN] DATEI
 
 | Kürzel | Beschreibung |
 | :--- | :--- |
-| `br3` | 2 Spalten, Liberation Serif, 10pt, Flattersatz, keine Silbentrennung (Standard) |
+| `br2` | 2 Spalten, PT Serif, 10pt, Berichtsformat (Standard) |
+| `br3` | 2 Spalten, Liberation Serif, 10pt, Flattersatz, keine Silbentrennung |
 | `atk2` | 3 Spalten, Faustina, 9pt, ohne Titellinie |
 | `atk1` | 3 Spalten, EB Garamond, 10pt, mit Titellinie |
 | `atk3` | 2 Spalten, Literata, 10pt, große Ränder |
-| `br2` | 2 Spalten, PT Serif, 10pt, Berichtsformat |
 | `br1` | 1 Spalte, Bitter, 10pt, Berichtsformat |
 | `apa` | US-Letter, Tinos, 12pt, APA-7-Aufsatzformat |
 
 ### Wichtigste Optionen
 
-- `-f, --format FORMAT`: Layoutformat wählen (Standard: `br3`)
+- `-f, --format FORMAT`: Layoutformat wählen (Standard: `br2`)
 - `-z, --schrift NAME`: Schriftart wählen (vollständige Liste mit `--schriftarten`)
 - `-s, --groesse PT`: Textgröße von `6pt` bis `12pt` (nicht bei `apa`)
 - `-r, --raender WERT`: Ränder (`k`, `m`, `g`, `r` oder Maß wie `18mm`)

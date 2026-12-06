@@ -398,7 +398,7 @@ def verfuegbare_typst_schriften() -> Set[str]:
 
 def schriftart_aufloesen(schrift_arg: Optional[str], fmt: str = STANDARD_FORMAT) -> Tuple[str, str]:
     """Löst die Typst-Schriftangabe und den Anzeigenamen für den Fließtext auf."""
-    standard_schluessel = FORMAT_KOERPER_SCHRIFT.get(fmt, "liberation serif")
+    standard_schluessel = FORMAT_KOERPER_SCHRIFT.get(fmt, "pt serif")
 
     if schrift_arg:
         bereinigt = _normalisiere_schluessel(schrift_arg)

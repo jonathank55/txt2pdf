@@ -513,8 +513,8 @@ class TestSchriftartenUndOfflineTypst(unittest.TestCase):
                         f"Keine Silbentrennung im erzeugten PDF '{name}' gefunden",
                     )
 
-    def test_br3_standardformat_flattersatz_ohne_silbentrennung_und_schriften(self):
-        self.assertEqual(STANDARD_FORMAT, "br3")
+    def test_br3_format_und_br2_standardformat_flattersatz_ohne_silbentrennung(self):
+        self.assertEqual(STANDARD_FORMAT, "br2")
         self.assertIn("br3", FORMAT_PROFILE)
         profil = FORMAT_PROFILE["br3"]
         self.assertEqual(profil["spalten"], 2)
@@ -543,7 +543,7 @@ class TestSchriftartenUndOfflineTypst(unittest.TestCase):
 
             typst_br3 = standard_typst_erzeugen(
                 txt_pfad,
-                STANDARD_FORMAT,
+                "br3",
                 titel="Design Rationale: Los Angeles Restaurant Location",
                 autor="Group 7: Aby Tibesar-Magassa, Jonathan Klatchko, Ralph Huizar",
             )
@@ -572,16 +572,21 @@ class TestSchriftartenUndOfflineTypst(unittest.TestCase):
             self.assertIn("hyphenate: true", typst_br3_blocksatz)
             self.assertIn('linebreaks: "optimized"', typst_br3_blocksatz)
 
-            pdf_pfad = os.path.join(tmp, "standard_br3.pdf")
+            pdf_pfad = os.path.join(tmp, "format_br3.pdf")
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 ok = datei_umwandeln(
                     eingabepfad=txt_pfad,
                     ausgabepfad=pdf_pfad,
+                    format_vorgabe="br3",
                     titel="Design Rationale: Los Angeles Restaurant Location",
                     autor="Group 7: Aby Tibesar-Magassa, Jonathan Klatchko, Ralph Huizar",
                 )
             self.assertTrue(ok)
             self.assertTrue(os.path.isfile(pdf_pfad))
+
+            # Prüfe zusätzlich, dass ohne -f das Standardformat br2 verwendet wird.
+            typst_standard = standard_typst_erzeugen(txt_pfad, STANDARD_FORMAT)
+            self.assertIn('"PT Serif"', typst_standard)
 
             if shutil.which("pdftotext"):
                 erg = subprocess.run(
@@ -752,6 +757,34 @@ class TestSchriftartenUndOfflineTypst(unittest.TestCase):
                     )
                 self.assertTrue(ok, f"PDF-Bau mit Bildern fehlgeschlagen in '{fmt}'")
                 self.assertTrue(os.path.isfile(pdf_pfad))
+
+    def test_gruppierte_beschriftung_ohne_abstaende_ueber_alle_formate_ausser_apa(self):
+        text = (
+            "Los Angeles Restaurant Location\n"
+            "Group 7: Aby Tibesar-Magassa, Jonathan Klatchko, Ralph Huizar\n"
+            "BUS-256 Business Analytics 1\n"
+            "Professor Jeff Bajah\n"
+            "06.12.26\n\n"
+            "Target Audience, Decisions & Recommendations\n\n"
+            "Dies ist ein regulärer Absatz mit zwei Sätzen. Er darf nicht als Beschriftung gelten.\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            txt_pfad = os.path.join(tmp, "Design Rationale.txt")
+            with open(txt_pfad, "w", encoding="utf-8") as f:
+                f.write(text)
+
+            for fmt in FORMAT_PROFILE:
+                if fmt == "apa":
+                    src_apa = apa_typst_erzeugen(txt_pfad)
+                    self.assertNotIn("06.12.26\n  ]", src_apa)
+                    continue
+                src = standard_typst_erzeugen(txt_pfad, fmt)
+                self.assertIn('#text(style: "italic", fill: rgb("#000000"))[', src, f"Gruppierung fehlt in '{fmt}'")
+                self.assertIn("Los Angeles Restaurant Location #linebreak()", src, f"Zeilenumbruch fehlt in '{fmt}'")
+                self.assertIn("06.12.26", src, f"Datum in Gruppe fehlt in '{fmt}'")
+                self.assertNotIn("render_section_heading([Los Angeles Restaurant Location]", src, f"Darf keine Überschrift sein in '{fmt}'")
+                self.assertNotIn("render_section_heading([BUS-256 Business Analytics 1]", src, f"Darf keine Überschrift sein in '{fmt}'")
+                self.assertIn("render_section_heading([Target Audience, Decisions & Recommendations]", src, f"Echte Überschrift fehlt in '{fmt}'")
 
     def test_automatische_schriftinstallation_laedt_fehlende_schriften(self):
         with tempfile.TemporaryDirectory() as tmp:

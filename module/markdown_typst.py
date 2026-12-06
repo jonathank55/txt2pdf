@@ -655,7 +655,8 @@ def textkoerper_zu_typst(
             _absatz_abschliessen()
 
         ist_bild = bildzeile_extrahieren(s, dokument_ordner=dokument_ordner) is not None
-        ist_isolierter_kandidat = not ist_eingerueckt and ist_einzelner_satz(s) and len(s) <= 250
+        ist_datum_oder_meta = bool(re.match(r"^\d{1,2}\.\d{1,2}\.\d{2,4}$|^\d{4}-\d{2}-\d{2}$", s))
+        ist_isolierter_kandidat = not ist_eingerueckt and (ist_einzelner_satz(s) or ist_datum_oder_meta) and len(s) <= 250
 
         if ist_bild or s.startswith(">") or ist_md_ueberschrift or ist_isolierter_kandidat:
             if not ist_tabelle:
@@ -708,6 +709,27 @@ def textkoerper_zu_typst(
     letztes_war_fliesstext = False
     letztes_war_ueberschrift = False
     zu_ueberspringen = set()
+
+    def _ist_gruppierte_zeile(eintrag: Dict[str, object]) -> bool:
+        if bool(eintrag.get("has_indent")) or eintrag.get("is_separator"):
+            return False
+        e_zeilen = str(eintrag["text"]).splitlines()
+        if len(e_zeilen) != 1:
+            return False
+        flach = e_zeilen[0].strip()
+        if not flach or len(flach) > 250:
+            return False
+        if re.match(r"^#{1,6}\s+", flach):
+            return False
+        if flach.startswith((">", "-", "*", "•", "|")) or re.match(r"^\d+[\.\)]\s+", flach):
+            return False
+        if bildzeile_extrahieren(flach, dokument_ordner=dokument_ordner) is not None:
+            return False
+        if not literatur_aus and (bib_exakt_re.match(flach) or bib_praefix_re.match(flach)):
+            return False
+        if _ist_reine_quellzeile(flach) or ist_apa_zitat(flach):
+            return False
+        return ist_einzelner_satz(flach) or bool(re.match(r"^\d{1,2}\.\d{1,2}\.\d{2,4}$|^\d{4}-\d{2}-\d{2}$", flach))
 
     for i, p_info in enumerate(absaetze):
         if i in zu_ueberspringen:
@@ -809,6 +831,36 @@ def textkoerper_zu_typst(
                     explizite_bib_eintraege.append(rest_bib)
             letztes_war_fliesstext = False
             continue
+
+        # 5b. Gruppierte Beschriftung: mehrere einzeilige Sätze ohne Abstände dazwischen (alle Formate außer APA)
+        if fmt != "apa" and not im_literaturverzeichnis and _ist_gruppierte_zeile(p_info):
+            ende_idx = i + 1
+            while ende_idx < len(absaetze):
+                naechster_e = absaetze[ende_idx]
+                if int(naechster_e.get("blank_lines_before", 0)) != 0:  # type: ignore[arg-type]
+                    break
+                if not _ist_gruppierte_zeile(naechster_e):
+                    break
+                ende_idx += 1
+
+            if ende_idx - i >= 2:
+                gruppen_zeilen = [
+                    inhalt_zu_typst(str(absaetze[k]["text"]).strip())
+                    for k in range(i, ende_idx)
+                ]
+                for k in range(i + 1, ende_idx):
+                    zu_ueberspringen.add(k)
+                gruppen_inhalt = " #linebreak()\n    ".join(gruppen_zeilen)
+                typst_elemente.append(
+                    f"{abstand_oben}#block(width: 100%, breakable: false)[\n"
+                    f"  #set par(justify: false)\n"
+                    f'  #text(style: "italic", fill: rgb("#000000"))[\n'
+                    f"    {gruppen_inhalt}\n"
+                    f"  ]\n"
+                    f"]\n"
+                )
+                letztes_war_fliesstext = False
+                continue
 
         # 6. Überschriften-Erkennung (Markdown #..###### oder isolierter Satz)
         m_md_kopf = re.match(r"^(#{1,6})\s+(.+)$", erste_zeile)

@@ -40,7 +40,7 @@ BILD_ENDUNGEN: Tuple[str, ...] = (
 )
 TEXT_ENDUNGEN: Tuple[str, ...] = (".txt", ".md", ".rtf", ".rtfd")
 
-STANDARD_FORMAT = "br3"
+STANDARD_FORMAT = "br2"
 
 FORMAT_ALIASE: Dict[str, str] = {
     "br3": "br3",
@@ -63,7 +63,7 @@ FORMAT_ALIASE: Dict[str, str] = {
 FORMAT_PROFILE: Dict[str, Dict[str, object]] = {
     "br3": {
         "name": "br3",
-        "beschreibung": "2 Spalten, Liberation Serif, 10pt, Flattersatz, keine Silbentrennung (Standard)",
+        "beschreibung": "2 Spalten, Liberation Serif, 10pt, Flattersatz, keine Silbentrennung",
         "spalten": 2,
         "initial": False,
         "spaltensteg": "6.5mm",
@@ -111,7 +111,7 @@ FORMAT_PROFILE: Dict[str, Dict[str, object]] = {
     },
     "br2": {
         "name": "br2",
-        "beschreibung": "2 Spalten, PT Serif, 10pt, Berichtsformat",
+        "beschreibung": "2 Spalten, PT Serif, 10pt, Berichtsformat (Standard)",
         "spalten": 2,
         "initial": False,
         "spaltensteg": "6.0mm",
