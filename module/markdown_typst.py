@@ -283,8 +283,9 @@ def abbildung_typst(
     beschriftung: str = "",
     quelle: str = "",
     bildunterschrift_groesse: str = "8.5pt",
+    blocksatz: bool = False,
 ) -> str:
-    """Erzeugt einen unzerbrechlichen Typst-Abbildungsblock mit optionaler linksbündiger Bildunterschrift."""
+    """Erzeugt einen unzerbrechlichen Typst-Abbildungsblock mit optionaler Bildunterschrift."""
     abs_pfad = typst_zeichenkette_maskieren(os.path.abspath(bildpfad))
     beschriftung_fmt = bildunterschrift_formatieren(beschriftung) if beschriftung else ""
     quelle_esc = typst_maskieren(quelle) if quelle else ""
@@ -292,10 +293,11 @@ def abbildung_typst(
 
     unterschrift_block = ""
     if beschriftung_fmt or quellen_zusatz:
+        just_str = "true" if blocksatz else "false"
         unterschrift_block = (
             f"\n  #v(1.6mm)\n"
-            f"  #align(left)[\n"
-            f"    #set par(justify: false, leading: 0.48em, first-line-indent: 0pt)\n"
+            f"  #block(width: 100%)[\n"
+            f"    #set par(justify: {just_str}, leading: 0.48em, first-line-indent: 0pt)\n"
             f'    #text(size: {bildunterschrift_groesse}, fill: rgb("#000000"))[\n'
             f"      {beschriftung_fmt}{quellen_zusatz}\n"
             f"    ]\n"
@@ -736,10 +738,12 @@ def textkoerper_zu_typst(
     ueberschrift_schrift: Optional[str] = None,
     fmt: str = STANDARD_FORMAT,
     literatur_aus: bool = False,
+    blocksatz: Optional[bool] = None,
 ) -> Tuple[str, List[str], List[str], Optional[str], bool]:
     """Parst reine Text- und Markdownzeilen in Typst-Elemente samt Quellen- und Bilderfassung."""
     profil: FormatProfil = format_profil_holen(fmt)
     mit_initial = profil.initial_aktiv if initial_verwenden is None else initial_verwenden
+    mit_blocksatz = profil.blocksatz if blocksatz is None else blocksatz
 
     gesamter_rohtext = "\n".join(rohzeilen)
     alle_urls = [] if literatur_aus else urls_aus_text_extrahieren(gesamter_rohtext)
@@ -811,6 +815,7 @@ def textkoerper_zu_typst(
                     aufgeloest,
                     beschriftung=unterschrift_text,
                     bildunterschrift_groesse=bildunterschrift_groesse,
+                    blocksatz=mit_blocksatz,
                 )
                 typst_elemente.append(f"{abstand_oben}{fig_code}")
             else:

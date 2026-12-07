@@ -45,7 +45,7 @@ TEXT_ENDUNGEN: Tuple[str, ...] = (".txt", ".md")
 
 STANDARD_FORMAT = "br"
 TYPST_BLOCKSATZ_LIMITS = (
-    "justification-limits: (spacing: (min: 90%, max: 110%), tracking: (min: -0.025em, max: 0.07em))"
+    "justification-limits: (spacing: (min: 85%, max: 130%), tracking: (min: -0.01em, max: 0.02em))"
 )
 TYPST_SILBEN_KOSTEN_BLOCKSATZ = "200%"
 TYPST_SILBEN_KOSTEN_FLATTERSATZ = "600%"

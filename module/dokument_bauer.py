@@ -180,6 +180,7 @@ def _inhalt_vorbereiten(
     titel_schrift: str,
     ueberschrift_schrift: Optional[str],
     literatur_aus: bool,
+    blocksatz: bool,
 ) -> Tuple[str, str, Optional[str], Optional[str], List[str], List[str], Optional[str], bool, str, str]:
     """Liest die Text-/Markdown-Datei, trennt Metadaten und konvertiert den Körper nach Typst."""
     datei_titel, datei_autor = titel_und_autor_aus_dateiname(basisname)
@@ -227,6 +228,7 @@ def _inhalt_vorbereiten(
         ueberschrift_schrift=ueberschrift_schrift,
         fmt=profil.schluessel,
         literatur_aus=literatur_aus,
+        blocksatz=blocksatz,
     )
 
     hinweis = sprache_aus_dateiname(basisname)
@@ -457,6 +459,7 @@ def dokument_typst_erzeugen(
     koerper_schrift, _ = schriftart_aufloesen(schrift_arg, profil.schluessel)
     titel_schrift = koerper_schrift
     ueberschrift_schrift = koerper_schrift if profil.ueberschrift_mit_koerperschrift else None
+    end_blocksatz = profil.blocksatz if linksbuendig is None else (not linksbuendig)
 
     (
         koerper_text,
@@ -480,6 +483,7 @@ def dokument_typst_erzeugen(
         titel_schrift=titel_schrift,
         ueberschrift_schrift=ueberschrift_schrift,
         literatur_aus=literatur_aus,
+        blocksatz=end_blocksatz,
     )
 
     margin_x, margin_y = _raender_aufloesen(profil, raender)
@@ -489,7 +493,6 @@ def dokument_typst_erzeugen(
     else:
         end_bib_titel = bib_ueberschrift or standard_bib_titel
 
-    end_blocksatz = profil.blocksatz if linksbuendig is None else (not linksbuendig)
     if silbentrennung is not None:
         end_silbentrennung = bool(silbentrennung)
     elif linksbuendig is True:

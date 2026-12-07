@@ -685,13 +685,15 @@ class TestSchriftartenFormateUndOfflineTypst(unittest.TestCase):
             with open(de_txt, "w", encoding="utf-8") as f:
                 f.write(deutscher_text)
 
-            # Standard BR: 12pt PT Serif, Blocksatz, Silbentrennung mit 200% Trennkosten
+            # Standard BR: 12pt PT Serif, Blocksatz, Silbentrennung mit 200% Trennkosten und feinem Tracking
             typst_br = dokument_typst_erzeugen(de_txt, "br")
             self.assertIn('lang: "de"', typst_br)
             self.assertIn('"PT Serif"', typst_br)
             self.assertIn("size: 12pt,", typst_br)
             self.assertIn("hyphenate: true", typst_br)
             self.assertIn("costs: (hyphenation: 200%, orphan: 150%, widow: 150%)", typst_br)
+            self.assertIn("tracking: (min: -0.01em, max: 0.02em)", typst_br)
+            self.assertNotIn("0.07em", typst_br)
             self.assertIn("justify: true", typst_br)
             self.assertIn('linebreaks: "optimized"', typst_br)
             self.assertIn("margin: (x: 22mm, top: 24mm, bottom: 24mm)", typst_br)
@@ -805,7 +807,7 @@ class TestSchriftartenFormateUndOfflineTypst(unittest.TestCase):
                     self.assertGreater(len(zeilen_koord), 20)
                     self.assertLess(
                         trennungen / len(zeilen_koord),
-                        0.25,
+                        0.35,
                         f"Zu aggressive Silbentrennung in {fmt_flag}: {trennungen}/{len(zeilen_koord)}",
                     )
 
@@ -908,6 +910,12 @@ class TestSchriftartenFormateUndOfflineTypst(unittest.TestCase):
                 self.assertIn("#strong[Abbildung 2:]", src, f"Abbildung-Präfix nach Leerzeile nicht erkannt in '{fmt}'")
                 self.assertIn(r"\#\# kein\_bild.png", src, f"## darf keine Bild- oder Überschriftssyntax sein in '{fmt}'")
                 self.assertNotIn(r"render_section_heading([kein\_bild.png]", src, f"## darf nicht entfernt werden in '{fmt}'")
+                erwartet_bu_just = "justify: false" if fmt == "apa" else "justify: true"
+                self.assertIn(
+                    f"#set par({erwartet_bu_just}, leading: 0.48em, first-line-indent: 0pt)",
+                    src,
+                    f"Bildunterschrift übernimmt Blocksatz nicht korrekt in '{fmt}'",
+                )
 
                 pdf_pfad = os.path.join(tmp, f"bilder_{fmt}.pdf")
                 with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -919,6 +927,12 @@ class TestSchriftartenFormateUndOfflineTypst(unittest.TestCase):
                     )
                 self.assertTrue(ok, f"PDF-Bau mit Bildern fehlgeschlagen in '{fmt}'")
                 self.assertTrue(os.path.isfile(pdf_pfad))
+
+            # Umschalten über -F / -B beeinflusst auch die Bildunterschriften
+            src_br_flatter = dokument_typst_erzeugen(txt_pfad, "br", linksbuendig=True)
+            self.assertIn("#set par(justify: false, leading: 0.48em, first-line-indent: 0pt)", src_br_flatter)
+            src_apa_block = dokument_typst_erzeugen(txt_pfad, "apa", linksbuendig=False)
+            self.assertIn("#set par(justify: true, leading: 0.48em, first-line-indent: 0pt)", src_apa_block)
 
     def test_gruppierte_beschriftung_ohne_abstaende_ueber_alle_formate_ausser_apa(self):
         text = (
@@ -1101,7 +1115,7 @@ class TestSchriftartenFormateUndOfflineTypst(unittest.TestCase):
                     if abs(woerter_src[i][1] - woerter_src[i - 1][1]) < 2.0 and woerter_src[i][0] > woerter_src[i - 1][2]
                 ]
                 self.assertTrue(len(abstaende_src) > 4)
-                self.assertLess(max(abstaende_src), 7.5, f"Zu großer Wortabstand im Blocksatz: {abstaende_src}")
+                self.assertLess(max(abstaende_src), 10.5, f"Zu großer Wortabstand im Blocksatz: {abstaende_src}")
 
             pdf_br_flatter = os.path.join(tmp, "konsistenz_br_flatter.pdf")
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
