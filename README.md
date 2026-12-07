@@ -98,8 +98,8 @@ txt2pdf --format-speichern -ATK
 ## Voraussetzungen des Eingabeformats
 
 - **Dateityp und Kodierung:** Ausschließlich `.txt` oder `.md` in UTF-8. Andere Formate und Verzeichnisse werden abgewiesen.
-- **Titel, Autor und Datum:** Werden automatisch aus dem Dateinamen (z. B. `Titel - Autor (DE).txt`, Unterstriche werden zu Leerzeichen) oder aus den ersten Zeilen des Dokuments (`Titel:`, `# Titel`, `Autor:`, Datumszeile) erkannt und lassen sich über `-t`, `-a`, `-d` überschreiben.
-- **Überschriften:** Markdown-Überschriften (`#` bis `######`) sowie kurze, alleinstehende Sätze ohne Einzug. Mehrere direkte einzeilige Kurzzeilen ohne Leerzeile dazwischen werden in `-BR` und `-ATK` kursiv als Metadatenblock gruppiert.
+- **Titel, Autor und Datum:** Werden automatisch aus dem Dateinamen (z. B. `Titel - Autor (DE).txt`, Unterstriche werden zu Leerzeichen) oder aus den ersten Zeilen des Dokuments (`Titel:`, `Autor:`, Datumszeile) erkannt und lassen sich über `-t`, `-a`, `-d` überschreiben.
+- **Überschriften:** Werden über einen kurzen, alleinstehenden Satz ohne Einzug erkannt. Mehrere direkte einzeilige Kurzzeilen ohne Leerzeile dazwischen werden in `-BR` und `-ATK` kursiv als Metadatenblock gruppiert.
 - **Absätze:** Leerzeilen trennen Absätze mit vertikalem Abstand; Zeilen mit führendem Tabulator oder Leerzeichen erzeugen einen Erstzeileneinzug.
 - **Auszeichnungen und Struktur:** `**fett**`, `*kursiv*` / `_kursiv_`, `` `Code` ``, `~~durchgestrichen~~`, `[Text](URL)`, `> Blockzitat`, `-` / `1.` Listen, `---` Trennlinien sowie Markdown-Tabellen.
 - **Bilder:** Lokaler oder relativer Dateipfad in einer eigenen Zeile oder `![Beschreibung](pfad.png)`. Folgt direkt darunter eine kurze Erläuterung (oder eine Zeile mit `Abbildung`/`Figure`/`Quelle`), wird sie als Bildunterschrift gesetzt.

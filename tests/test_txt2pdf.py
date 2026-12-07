@@ -145,6 +145,18 @@ class TestBefehlszeile(unittest.TestCase):
         ]
         for v in verbotene_reste:
             self.assertNotIn(v, ausgabe, f"Entfernter Rest '{v}' darf nicht im Hilfemenü stehen")
+        self.assertNotIn("#", ausgabe)
+
+        # Absatz unter 'Voraussetzungen des Eingabeformats:' darf nicht breiter sein als der Rest
+        menue_zeilen = ausgabe.splitlines()
+        vor_idx = next(i for i, z in enumerate(menue_zeilen) if z.startswith("Voraussetzungen"))
+        max_rest_breite = max(len(z) for z in menue_zeilen[:vor_idx])
+        for z in menue_zeilen[vor_idx:]:
+            self.assertLessEqual(
+                len(z),
+                max_rest_breite,
+                f"Zeile zu breit ({len(z)} > {max_rest_breite}): {z!r}",
+            )
 
         # Auch -h und Aufruf ohne Argumente liefern exakt dieses Menü
         puffer_h = io.StringIO()
@@ -312,7 +324,7 @@ class TestBefehlszeile(unittest.TestCase):
             md_pfad = os.path.join(tmp, "bericht.md")
             pdf_pfad = os.path.join(tmp, "ausgabe.pdf")
             with open(md_pfad, "w", encoding="utf-8") as f:
-                f.write("# Überschrift\n\nEin kurzer Absatz mit **Fett** und _Kursiv_.")
+                f.write("Überschrift\n\nEin kurzer Absatz mit **Fett** und _Kursiv_.")
 
             erg = subprocess.run(
                 [skript, "-BR", "-s", "EB Garamond", "-g", "11", "-t", "Eigener Titel", "-a", "Max Test", "-d", "06.12.2026", "-rM", "-F", "-S", "-L", "-o", pdf_pfad, md_pfad],
@@ -352,7 +364,8 @@ class TestTextanalyse(unittest.TestCase):
         self.assertEqual(titel2, "KI im Alltag")
         self.assertEqual(autor2, "Max Mustermann")
 
-        self.assertTrue(titel_stimmt_ueberein("# Design_Rationale", "Design Rationale"))
+        self.assertTrue(titel_stimmt_ueberein("Design_Rationale", "Design Rationale"))
+        self.assertFalse(titel_stimmt_ueberein("# Design_Rationale", "Design Rationale"))
 
     def test_titel_und_autor_bereinigen_entfernt_vertauschung_und_doppelung(self):
         titel, autor = titel_und_autor_bereinigen(
@@ -465,7 +478,7 @@ class TestMarkdownUndTextkoerper(unittest.TestCase):
 
     def test_url_im_fliesstext_verschluckt_keinen_nachfolgenden_text(self):
         zeilen = [
-            "# Überschrift Eins",
+            "Überschrift Eins",
             "",
             "Erster Absatz vor der Quelle.",
             "",
@@ -509,6 +522,20 @@ class TestMarkdownUndTextkoerper(unittest.TestCase):
         self.assertIn("- Zweiter Stichpunkt", typst_body)
         self.assertNotIn("- - ", typst_body)
         self.assertNotIn("- * ", typst_body)
+
+    def test_raute_ueberschriftensyntax_entfernt(self):
+        zeilen = [
+            "# Kein Sondertitel",
+            "",
+            "## Untertitel mit Raute",
+            "",
+            "Dies ist ein normaler Absatz mit zwei Sätzen. Er prüft das Verhalten ohne Rauten-Syntax.",
+        ]
+        typst_body, _, _, _, _ = textkoerper_zu_typst(zeilen, fmt="br")
+        self.assertNotIn("render_section_heading([Kein Sondertitel]", typst_body)
+        self.assertNotIn("render_section_heading([Untertitel mit Raute]", typst_body)
+        self.assertIn(r"\# Kein Sondertitel", typst_body)
+        self.assertIn(r"\#\# Untertitel mit Raute", typst_body)
 
 
 class TestSchriftartenFormateUndOfflineTypst(unittest.TestCase):
@@ -571,7 +598,7 @@ class TestSchriftartenFormateUndOfflineTypst(unittest.TestCase):
             "14. November 2026\n\n"
             "Erster Absatz beginnt mit einem echten Buchstaben, damit das Initial sauber funktioniert. "
             "Dieser Satz enthält **Fettdruck**, _Kursivschrift_ und `Code`.\n\n"
-            "## Zwischenüberschrift\n\n"
+            "Zwischenüberschrift\n\n"
             "Zweiter Absatz mit ausreichend Fließtext für Spaltensatz, Silbentrennung und Randabstände. "
             "Außerdem prüfen wir eine eingebundene Abbildung und eine saubere Aufzählung:\n\n"
             "- Punkt eins\n"
@@ -826,7 +853,8 @@ class TestSchriftartenFormateUndOfflineTypst(unittest.TestCase):
                 self.assertIn("#strong[Figure 1.]", src, f"Figure-Präfix nicht fett in '{fmt}'")
                 self.assertIn("#emph[Top 15 ZIP codes by active restaurants.]", src, f"Bildunterschrift nicht kursiv in '{fmt}'")
                 self.assertIn("#strong[Abbildung 2:]", src, f"Abbildung-Präfix nach Leerzeile nicht erkannt in '{fmt}'")
-                self.assertIn(r"render_section_heading([kein\_bild.png]", src, f"## darf keine Bildsyntax mehr sein in '{fmt}'")
+                self.assertIn(r"\#\# kein\_bild.png", src, f"## darf keine Bild- oder Überschriftssyntax sein in '{fmt}'")
+                self.assertNotIn(r"render_section_heading([kein\_bild.png]", src, f"## darf nicht entfernt werden in '{fmt}'")
 
                 pdf_pfad = os.path.join(tmp, f"bilder_{fmt}.pdf")
                 with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -914,7 +942,7 @@ class TestSchriftartenFormateUndOfflineTypst(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             txt_pfad = os.path.join(tmp, "Design_Rationale.txt")
             with open(txt_pfad, "w", encoding="utf-8") as f:
-                f.write("# Design Rationale\n\nDies ist ein kurzer Testabsatz.\n")
+                f.write("Design Rationale\n\nDies ist ein kurzer Testabsatz.\n")
 
             src_br = dokument_typst_erzeugen(txt_pfad, "br")
             self.assertIn("[Design Rationale]", src_br)

@@ -93,7 +93,7 @@ def ist_autorenname(kandidat: str) -> bool:
     # Mehrwortige Versalien sind Überschriften, keine Autoren
     if s.isupper() and len(s.split()) > 1:
         return False
-    if s.startswith(("-", "–", "—", "#", "*", ">", "•")):
+    if s.startswith(("-", "–", "—", "*", ">", "•")):
         return False
     if s.endswith((".", "!", "?", ";", ":", "«", "»", "\"", "“", "”")):
         if not re.search(r"\b[A-ZÄÖÜ]\.$", s):
@@ -196,7 +196,7 @@ def titel_stimmt_ueberein(kandidat: str, ziel: str) -> bool:
         return False
 
     def _normieren(wert: str) -> str:
-        ohne_praefix = re.sub(r"^[#\s:|\-]+", "", unicodedata.normalize("NFC", wert))
+        ohne_praefix = re.sub(r"^[\s:|\-]+", "", unicodedata.normalize("NFC", wert))
         return unterstriche_in_titel_ersetzen(ohne_praefix).lower()
 
     c_sauber = _normieren(kandidat)
@@ -313,17 +313,7 @@ def metadatenvorspann_trennen(
             idx += 1
             continue
 
-        # 2. Markdown-Überschrift # Titel
-        if zeile_s.startswith("# ") and not zeile_s.startswith("##"):
-            kandidat = zeile_s[2:].strip()
-            if not bekannter_titel or titel_stimmt_ueberein(kandidat, bekannter_titel):
-                if not gefundener_titel:
-                    gefundener_titel = kandidat
-                idx += 1
-                continue
-            break
-
-        # 3. Explizites Autor-Präfix
+        # 2. Explizites Autor-Präfix
         m_a = re.match(r"^(?:Autor|Author|Von|By|Verfasser|Written\s+by):\s*(.+)$", zeile_s, re.IGNORECASE)
         if not m_a:
             m_av = re.match(
@@ -364,7 +354,7 @@ def metadatenvorspann_trennen(
                 if naechste and (ist_autorenname(naechste) or any(r.match(naechste) for r in datums_regexe)):
                     hat_metadaten_danach = True
                     break
-            if hat_metadaten_danach and len(zeile_s) <= 250 and not zeile_s.startswith(("-", "*", "•", "#", ">")):
+            if hat_metadaten_danach and len(zeile_s) <= 250 and not zeile_s.startswith(("-", "*", "•", ">")):
                 if not ist_autorenname(zeile_s):
                     gefundener_titel = zeile_s
                     idx += 1
@@ -397,7 +387,7 @@ def ist_einzelner_satz(text: str) -> bool:
     s = text.strip()
     if not s:
         return False
-    sauber = re.sub(r"^#{1,6}\s*", "", s).strip()
+    sauber = s
     if not sauber:
         return False
     if sauber.startswith(("http://", "https://", "doi:", "10.", ">", "-", "*", "•")):

@@ -59,11 +59,13 @@ Sonstige Anpassungen:
   -rR   Riesige Ränder
 
 Voraussetzungen des Eingabeformats:
-  Nur .txt oder .md (UTF-8). Kopfdaten optional am
-  Anfang oder im Dateinamen. Überschriften mit # oder
-  als einzelner kurzer Satz. Bilder als Pfad in eigener
-  Zeile (Text danach als Bildunterschrift). URLs, DOIs,
-  ISBNs und Quellen-Abschnitte werden zu APA-7-Nachweisen."""
+  Nur .txt oder .md (UTF-8). Kopfdaten
+  optional am Anfang oder im Dateinamen.
+  Überschriften als einzelner kurzer
+  Satz. Bilder als Pfad in eigener Zeile
+  (Text danach als Bildunterschrift).
+  URLs, DOIs, ISBNs und Quellenangaben
+  werden zu APA-7-Nachweisen aufgelöst."""
 
 
 FORMAT_SCHALTER: Dict[str, str] = {

@@ -205,7 +205,7 @@ def _inhalt_vorbereiten(
         k_norm = kandidat.strip().lower()
         for idx_r, z in enumerate(roh_zeilen_orig[:12]):
             z_s = z.strip().lower()
-            if z_s == k_norm or z_s.lstrip("# ").strip() == k_norm:
+            if z_s == k_norm:
                 return idx_r + 1 < len(roh_zeilen_orig) and not roh_zeilen_orig[idx_r + 1].strip()
         return True
 

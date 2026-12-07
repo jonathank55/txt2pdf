@@ -263,7 +263,7 @@ def ist_bildunterschrift_kandidat(
     flach = " ".join(z.strip() for z in text.splitlines()).strip()
     if not flach or leer_davor > 1:
         return False
-    if flach.startswith(("#", ">", "-", "*", "•", "|")) or re.match(r"^\d+[\.\)]\s+", flach):
+    if flach.startswith((">", "-", "*", "•", "|")) or re.match(r"^\d+[\.\)]\s+", flach):
         return False
     if re.match(r"^[=\-_*~]{3,}\s*$", flach):
         return False
@@ -360,7 +360,7 @@ def initial_anwendbar(rohzeilen: List[str]) -> bool:
         return False
     if not re.match(r'^[\s„"«»\'`*_\[]*[A-Za-zÄÖÜäöüß]', rohtext):
         return False
-    if re.match(r"^#{1,6}\s+", rohtext) or rohtext.startswith(">"):
+    if rohtext.startswith(">"):
         return False
     if re.match(r"^[=\-_*~]{3,}\s*$", rohtext):
         return False
@@ -462,14 +462,13 @@ def ueberschrift_typst_erzeugen(
     ueberschrift_schrift: Optional[str],
     leerzeilen_davor: int,
     leerzeilen_danach: int,
-    ist_markdown: bool = False,
     hat_inhalt_davor: bool = True,
 ) -> str:
     """Erzeugt einen Typst-Überschriftenblock anhand der Formatprofil-Vorgaben."""
     profil = format_profil_holen(fmt)
     h_text = (
         inhalt_zu_typst(ueberschrift_text)
-        if ist_markdown or any(z in ueberschrift_text for z in ("*", "_", "`", "—", "["))
+        if any(z in ueberschrift_text for z in ("*", "_", "`", "—", "["))
         else typst_maskieren(ueberschrift_text)
     )
     h_schrift_arg = ueberschrift_schrift if ueberschrift_schrift else "none"
@@ -520,7 +519,7 @@ def _ist_reine_quellzeile(zeile_str: str) -> bool:
 def bildzeile_extrahieren(zeile: str, dokument_ordner: str = "") -> Optional[Tuple[str, str]]:
     """Erkennt eigenständige Bilddateipfade und Markdown-Bilder als (pfad, alt_text)."""
     s = zeile.strip()
-    if not s or s.startswith(("#", ">", "-", "*", "•", "|")):
+    if not s or s.startswith((">", "-", "*", "•", "|")):
         return None
 
     m_md_bild = re.match(r"^!\[([^\]]*)\]\(([^)\n]+)\)\s*$", s)
@@ -635,7 +634,6 @@ def _absaetze_aus_zeilen(
         if aktuelle_zeilen and any(re.match(r"^[-*•]\s+|^\d+[\.\)]\s+", cl.strip()) for cl in aktuelle_zeilen):
             _abschliessen()
 
-        ist_md_ueberschrift = bool(re.match(r"^#{1,6}\s+", s))
         ist_tabelle = s.startswith("|") or (s.endswith("|") and "|" in s[1:-1])
         if ist_tabelle and aktuelle_zeilen and not any("|" in cl for cl in aktuelle_zeilen):
             _abschliessen()
@@ -644,7 +642,7 @@ def _absaetze_aus_zeilen(
         ist_datum_oder_meta = bool(re.match(r"^\d{1,2}\.\d{1,2}\.\d{2,4}$|^\d{4}-\d{2}-\d{2}$", s))
         ist_isolierter_kandidat = not ist_eingerueckt and (ist_einzelner_satz(s) or ist_datum_oder_meta) and len(s) <= 250
 
-        if not ist_tabelle and (ist_bild or s.startswith(">") or ist_md_ueberschrift or ist_isolierter_kandidat):
+        if not ist_tabelle and (ist_bild or s.startswith(">") or ist_isolierter_kandidat):
             _abschliessen()
             absaetze.append(AbsatzBlock(text=s, raw_lines=[zeile], has_indent=False, blank_lines_before=leerzeilen_zaehler))
             leerzeilen_zaehler = 0
@@ -697,7 +695,7 @@ def _ist_gruppierte_zeile(
     if len(e_zeilen) != 1:
         return False
     flach = e_zeilen[0].strip()
-    if not flach or len(flach) > 250 or re.match(r"^#{1,6}\s+", flach):
+    if not flach or len(flach) > 250:
         return False
     if flach.startswith((">", "-", "*", "•", "|")) or re.match(r"^\d+[\.\)]\s+", flach):
         return False
@@ -881,11 +879,7 @@ def textkoerper_zu_typst(
                 letztes_war_fliesstext = False
                 continue
 
-        # 6. Überschriften (Markdown # oder isolierter Satz)
-        m_md_kopf = re.match(r"^(#{1,6})\s+(.+)$", erste_zeile)
-        if m_md_kopf and im_literaturverzeichnis:
-            im_literaturverzeichnis = False
-
+        # 6. Überschriften (isolierter Satz)
         ist_num_listenpunkt = False
         if re.match(r"^\d+[\.\)]\s+", erste_zeile):
             ziffern_zeilen = sum(bool(re.match(r"^\d+[\.\)]\s+", z.strip())) for z in zeilen_im_absatz)
@@ -915,8 +909,8 @@ def textkoerper_zu_typst(
             and ist_einzelner_satz(flachtext)
         )
 
-        if m_md_kopf or ist_isolierter_satz:
-            saubere_ueberschrift = m_md_kopf.group(2).strip() if m_md_kopf else re.sub(r"^#{1,6}\s*", "", flachtext).strip()
+        if ist_isolierter_satz:
+            saubere_ueberschrift = flachtext
             naechster_p = absaetze[i + 1] if i + 1 < len(absaetze) else None
             leer_danach = naechster_p.blank_lines_before if naechster_p else 0
             typst_elemente.append(
@@ -926,7 +920,6 @@ def textkoerper_zu_typst(
                     ueberschrift_schrift=ueberschrift_schrift,
                     leerzeilen_davor=block.blank_lines_before,
                     leerzeilen_danach=leer_danach,
-                    ist_markdown=bool(m_md_kopf),
                     hat_inhalt_davor=bool(typst_elemente),
                 )
             )
