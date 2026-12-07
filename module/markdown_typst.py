@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import ntpath
 import os
 import re
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 import urllib.parse
 
 from .ausgabe import drucke_warnung
@@ -22,6 +22,7 @@ from .textanalyse import (
     ist_apa_zitat,
     ist_autorenname,
     ist_einzelner_satz,
+    sprachcode_fuer_typst,
 )
 
 
@@ -36,9 +37,227 @@ class AbsatzBlock:
     is_separator: bool = False
 
 
-def typst_maskieren(zeile: str) -> str:
-    """Maskiert Typst-Steuerzeichen außerhalb beabsichtigter Typst-Aufrufe."""
-    ergebnis = zeile
+@dataclass
+class AnfuehrungszeichenZustand:
+    """Merkt offene doppelte und einfache Anführungszeichen über mehrere Zeilen hinweg."""
+
+    offene_doppelte: int = 0
+    offene_einfache: int = 0
+
+
+SPRACH_ANFUEHRUNGSZEICHEN: Dict[str, Tuple[Tuple[str, str], Tuple[str, str], str]] = {
+    "de": (("„", "“"), ("‚", "‘"), "’"),
+    "cs": (("„", "“"), ("‚", "‘"), "’"),
+    "sk": (("„", "“"), ("‚", "‘"), "’"),
+    "dsb": (("„", "“"), ("‚", "‘"), "’"),
+    "hsb": (("„", "“"), ("‚", "‘"), "’"),
+    "fr": (("«\u00a0", "\u00a0»"), ("“", "”"), "’"),
+    "es": (("«", "»"), ("“", "”"), "’"),
+    "it": (("«", "»"), ("“", "”"), "’"),
+    "ca": (("«", "»"), ("“", "”"), "’"),
+    "gl": (("«", "»"), ("“", "”"), "’"),
+    "eu": (("«", "»"), ("“", "”"), "’"),
+    "nb": (("«", "»"), ("’", "’"), "’"),
+    "nn": (("«", "»"), ("’", "’"), "’"),
+    "no": (("«", "»"), ("’", "’"), "’"),
+    "ru": (("«", "»"), ("„", "“"), "’"),
+    "uk": (("«", "»"), ("„", "“"), "’"),
+    "be": (("«", "»"), ("„", "“"), "’"),
+    "bg": (("„", "“"), ("’", "’"), "’"),
+    "pl": (("„", "”"), ("‚", "’"), "’"),
+    "ro": (("„", "”"), ("‚", "’"), "’"),
+    "hu": (("„", "”"), ("‚", "’"), "’"),
+    "hr": (("„", "”"), ("‚", "’"), "’"),
+    "sr": (("„", "”"), ("‚", "’"), "’"),
+    "sv": (("”", "”"), ("’", "’"), "’"),
+    "fi": (("”", "”"), ("’", "’"), "’"),
+    "en": (("“", "”"), ("‘", "’"), "’"),
+    "pt": (("“", "”"), ("‘", "’"), "’"),
+    "nl": (("“", "”"), ("‘", "’"), "’"),
+    "da": (("“", "”"), ("‘", "’"), "’"),
+    "tr": (("“", "”"), ("‘", "’"), "’"),
+}
+
+_STANDARD_ANFUEHRUNGSZEICHEN: Tuple[Tuple[str, str], Tuple[str, str], str] = (("“", "”"), ("‘", "’"), "’")
+_OEFFNENDE_VORZEICHEN = set("([{<–—-/„‚“‘«‹»›")
+_SCHLIESSENDE_NACHZEICHEN = set(".,;:!?)]}>–—-/%…“”’‘»‹›")
+_ELISIONS_PRAEFIX_RE = re.compile(
+    r"^'(?:(?:\d{2,4}(?:er|ern|s)?)|(?:s|ne|nem|nen|ner|n|tis|twas|em|til|cause|bout))(?=$|\s|[,;!?]|\.(?!'))",
+    re.IGNORECASE,
+)
+_ROCK_N_RE = re.compile(r"^'n'(?=$|[\s.,;:!?])", re.IGNORECASE)
+
+
+def anfuehrungszeichen_paar(sprache: Optional[str]) -> Tuple[Tuple[str, str], Tuple[str, str], str]:
+    """Liefert ((doppel_auf, doppel_zu), (einfach_auf, einfach_zu), apostroph) zur Sprache."""
+    code = sprachcode_fuer_typst(sprache, standard="de")
+    return SPRACH_ANFUEHRUNGSZEICHEN.get(code, _STANDARD_ANFUEHRUNGSZEICHEN)
+
+
+def _ist_wortzeichen(zeichen: Optional[str]) -> bool:
+    return zeichen is not None and (zeichen.isalnum() or zeichen == "_")
+
+
+def _ist_leer(zeichen: Optional[str]) -> bool:
+    return zeichen is None or zeichen.isspace()
+
+
+def _links_ohne_markdown(text: str, idx: int) -> Optional[str]:
+    j = idx - 1
+    while j >= 0:
+        z = text[j]
+        if z in ("*", "~"):
+            j -= 1
+            continue
+        if z == "_" and not (j > 0 and _ist_wortzeichen(text[j - 1])):
+            j -= 1
+            continue
+        return z
+    return None
+
+
+def _rechts_ohne_markdown(text: str, idx: int) -> Optional[str]:
+    j = idx + 1
+    n = len(text)
+    while j < n:
+        z = text[j]
+        if z in ("*", "~"):
+            j += 1
+            continue
+        if z == "_" and not (j + 1 < n and _ist_wortzeichen(text[j + 1])):
+            j += 1
+            continue
+        return z
+    return None
+
+
+def _ist_elisions_apostroph(text: str, idx: int) -> bool:
+    if _ROCK_N_RE.match(text[idx:]):
+        return True
+    if idx >= 2 and text[idx - 2 : idx + 1].lower() == "'n'" and (idx == 2 or not _ist_wortzeichen(text[idx - 3])):
+        return True
+    return bool(_ELISIONS_PRAEFIX_RE.match(text[idx:]))
+
+
+def _netto_einfache_schliesser_nach(text: str, ab_idx: int) -> int:
+    saldo = 0
+    n = len(text)
+    j = ab_idx
+    while j < n:
+        if text[j] == "'":
+            davor = _links_ohne_markdown(text, j)
+            danach = _rechts_ohne_markdown(text, j)
+            if _ist_wortzeichen(davor) and _ist_wortzeichen(danach):
+                j += 1
+                continue
+            if _ist_elisions_apostroph(text, j):
+                j += 1
+                continue
+            if _ist_leer(davor) or davor in _OEFFNENDE_VORZEICHEN or davor == '"':
+                if not _ist_leer(danach) and danach not in (_SCHLIESSENDE_NACHZEICHEN - {'"', "'"}):
+                    saldo -= 1
+            else:
+                saldo += 1
+        j += 1
+    return saldo
+
+
+def anfuehrungszeichen_typografisch(
+    text: str,
+    sprache: Optional[str] = "de",
+    zustand: Optional[AnfuehrungszeichenZustand] = None,
+) -> str:
+    """Ersetzt ausschließlich ASCII-"" und -'' durch sprachspezifische typografische Anführungszeichen."""
+    if not text or ('"' not in text and "'" not in text):
+        return text
+
+    status = zustand if zustand is not None else AnfuehrungszeichenZustand()
+    (doppel_auf, doppel_zu), (einfach_auf, einfach_zu), apostroph = anfuehrungszeichen_paar(sprache)
+    schliesser_zeichen_ohne_quote = _SCHLIESSENDE_NACHZEICHEN - {'"', "'"}
+
+    ausgabe: List[str] = []
+    n = len(text)
+    for i, ch in enumerate(text):
+        if ch == '"':
+            davor = _links_ohne_markdown(text, i)
+            danach = _rechts_ohne_markdown(text, i)
+
+            if _ist_leer(danach) or danach in schliesser_zeichen_ohne_quote or (danach == "'" and not _ist_leer(davor) and davor not in _OEFFNENDE_VORZEICHEN):
+                oeffnend = False
+            elif _ist_leer(davor) or davor in _OEFFNENDE_VORZEICHEN or davor in ("'", '"'):
+                oeffnend = not (_ist_leer(danach) and status.offene_doppelte > 0)
+            elif davor in (":", "=") and not _ist_leer(danach) and status.offene_doppelte == 0:
+                oeffnend = True
+            else:
+                oeffnend = status.offene_doppelte == 0 and not _ist_leer(danach) and danach not in schliesser_zeichen_ohne_quote
+
+            if oeffnend:
+                status.offene_doppelte += 1
+                # Im Französischen doppeltes geschütztes Leerzeichen vermeiden, falls bereits Whitespace folgt
+                if doppel_auf.endswith("\u00a0") and (i + 1 >= n or text[i + 1].isspace()):
+                    ausgabe.append("«")
+                else:
+                    ausgabe.append(doppel_auf)
+            else:
+                if status.offene_doppelte > 0:
+                    status.offene_doppelte -= 1
+                if doppel_zu.startswith("\u00a0") and ausgabe and ausgabe[-1][-1:].isspace():
+                    ausgabe.append("»")
+                else:
+                    ausgabe.append(doppel_zu)
+            continue
+
+        if ch == "'":
+            davor = _links_ohne_markdown(text, i)
+            danach = _rechts_ohne_markdown(text, i)
+
+            if _ist_wortzeichen(davor) and _ist_wortzeichen(danach):
+                ausgabe.append(apostroph)
+                continue
+
+            kann_oeffnen = (
+                (_ist_leer(davor) or davor in _OEFFNENDE_VORZEICHEN or davor == '"')
+                and not _ist_leer(danach)
+                and danach not in schliesser_zeichen_ohne_quote
+            )
+            if kann_oeffnen:
+                if _ist_elisions_apostroph(text, i):
+                    ausgabe.append(apostroph)
+                else:
+                    status.offene_einfache += 1
+                    ausgabe.append(einfach_auf)
+                continue
+
+            if status.offene_einfache > 0:
+                ist_binnen_genitiv = (
+                    davor is not None
+                    and davor.lower() in ("s", "ß", "x", "z")
+                    and danach is not None
+                    and danach.isspace()
+                    and bool(re.match(r"^\s+[^\W\d_]", text[i + 1 :]))
+                    and _netto_einfache_schliesser_nach(text, i + 1) >= status.offene_einfache
+                )
+                if ist_binnen_genitiv:
+                    ausgabe.append(apostroph)
+                else:
+                    status.offene_einfache -= 1
+                    ausgabe.append(einfach_zu)
+                continue
+
+            if davor in (".", "!", "?", "…"):
+                ausgabe.append(einfach_zu)
+            else:
+                ausgabe.append(apostroph)
+            continue
+
+        ausgabe.append(ch)
+
+    return "".join(ausgabe)
+
+
+def typst_maskieren(zeile: str, sprache: Optional[str] = None) -> str:
+    """Maskiert Typst-Steuerzeichen und wandelt optional Text-Anführungszeichen sprachgerecht um."""
+    ergebnis = anfuehrungszeichen_typografisch(zeile, sprache=sprache) if sprache else zeile
     for zeichen in ("#", "$", "@", "[", "]", "*", "<", ">"):
         ergebnis = ergebnis.replace(zeichen, f"\\{zeichen}")
     return ergebnis.replace("//", r"\/\/").replace("/*", r"\/\*").replace("*/", r"\*\/")
@@ -72,7 +291,11 @@ def urls_aus_text_extrahieren(text: str) -> List[str]:
     return alle
 
 
-def inhalt_zu_typst(text: str) -> str:
+def inhalt_zu_typst(
+    text: str,
+    sprache: str = "de",
+    quote_zustand: Optional[AnfuehrungszeichenZustand] = None,
+) -> str:
     """Wandelt Markdown-Auszeichnungen (Links, Code, Fett, Kursiv, Durchgestrichen) sicher in Typst um."""
     links: List[str] = []
 
@@ -80,7 +303,9 @@ def inhalt_zu_typst(text: str) -> str:
         beschriftung = m.group(1)
         url = url_bereinigen(m.group(2))
         idx = len(links)
-        links.append(f'#link("{typst_zeichenkette_maskieren(url)}")[{typst_maskieren(beschriftung)}]')
+        links.append(
+            f'#link("{typst_zeichenkette_maskieren(url)}")[{typst_maskieren(beschriftung, sprache=sprache)}]'
+        )
         return f"TYPSTLINKPLH{idx}ENDE"
 
     def _speichere_nackte_url(m: re.Match) -> str:
@@ -111,11 +336,12 @@ def inhalt_zu_typst(text: str) -> str:
         idx = len(codes)
         codes.append(
             f'#box(fill: rgb("#f4f4f4"), inset: (x: 2.5pt, y: 0pt), baseline: 0%, radius: 1.5pt)'
-            f'[#text(font: {INLINE_CODE_SCHRIFT}, size: 0.88em)["{innen_esc}"]]'
+            f'[#text(font: {INLINE_CODE_SCHRIFT}, size: 0.88em, "{innen_esc}")]'
         )
         return f"TYPSTCODEPLH{idx}ENDE"
 
     text = re.sub(r"`([^`\n]+)`", _speichere_code, text)
+    text = anfuehrungszeichen_typografisch(text, sprache=sprache, zustand=quote_zustand)
 
     fett_kursive: List[str] = []
 
@@ -228,30 +454,31 @@ _BILDUNTERSCHRIFT_PRAEFIX_RE = re.compile(
 _BILD_QUELLE_PRAEFIX_RE = re.compile(r"^(?:Quelle|Source)\s*:\s*(?P<rest>.+)$", re.IGNORECASE)
 
 
-def bildunterschrift_formatieren(text: str) -> str:
+def bildunterschrift_formatieren(text: str, sprache: str = "de") -> str:
     """Formatiert eine Abbildungsbeschriftung typografisch mit fettem Präfix und kursiver Beschreibung."""
     sauber = " ".join(text.strip().splitlines()).strip()
     if not sauber:
         return ""
 
     if any(z in sauber for z in ("*", "_", "`")):
-        return inhalt_zu_typst(sauber)
+        return inhalt_zu_typst(sauber, sprache=sprache)
 
     m_pref = _BILDUNTERSCHRIFT_PRAEFIX_RE.match(sauber)
     if m_pref:
         praefix = m_pref.group("praefix").strip()
         rest = m_pref.group("rest").strip()
         if not rest:
-            return f"#strong[{typst_maskieren(praefix)}]"
+            return f"#strong[{typst_maskieren(praefix, sprache=sprache)}]"
 
-        m_satz = re.match(r"^(?P<erster>.+?[.!?](?:[\"'\)\]]+)?)\s+(?P<weitere>.+)$", rest)
+        quote_zustand = AnfuehrungszeichenZustand()
+        m_satz = re.match(r"^(?P<erster>.+?[.!?](?:[\"'\)\]»«“”’‘›‹]+)?)\s+(?P<weitere>.+)$", rest)
         if m_satz:
-            erster = inhalt_zu_typst(m_satz.group("erster").strip())
-            weitere = inhalt_zu_typst(m_satz.group("weitere").strip())
-            return f"#strong[{typst_maskieren(praefix)}] #emph[{erster}] {weitere}"
-        return f"#strong[{typst_maskieren(praefix)}] #emph[{inhalt_zu_typst(rest)}]"
+            erster = inhalt_zu_typst(m_satz.group("erster").strip(), sprache=sprache, quote_zustand=quote_zustand)
+            weitere = inhalt_zu_typst(m_satz.group("weitere").strip(), sprache=sprache, quote_zustand=quote_zustand)
+            return f"#strong[{typst_maskieren(praefix, sprache=sprache)}] #emph[{erster}] {weitere}"
+        return f"#strong[{typst_maskieren(praefix, sprache=sprache)}] #emph[{inhalt_zu_typst(rest, sprache=sprache, quote_zustand=quote_zustand)}]"
 
-    return f"#emph[{inhalt_zu_typst(sauber)}]"
+    return f"#emph[{inhalt_zu_typst(sauber, sprache=sprache)}]"
 
 
 def ist_bildunterschrift_kandidat(
@@ -284,11 +511,12 @@ def abbildung_typst(
     quelle: str = "",
     bildunterschrift_groesse: str = "8.5pt",
     blocksatz: bool = False,
+    sprache: str = "de",
 ) -> str:
     """Erzeugt einen unzerbrechlichen Typst-Abbildungsblock mit optionaler Bildunterschrift."""
     abs_pfad = typst_zeichenkette_maskieren(os.path.abspath(bildpfad))
-    beschriftung_fmt = bildunterschrift_formatieren(beschriftung) if beschriftung else ""
-    quelle_esc = typst_maskieren(quelle) if quelle else ""
+    beschriftung_fmt = bildunterschrift_formatieren(beschriftung, sprache=sprache) if beschriftung else ""
+    quelle_esc = typst_maskieren(quelle, sprache=sprache) if quelle else ""
     quellen_zusatz = f" #emph[Quelle: {quelle_esc}.]" if quelle_esc else ""
 
     unterschrift_block = ""
@@ -313,17 +541,18 @@ def abbildung_typst(
     )
 
 
-def absatz_zu_typst(zeilen_im_absatz: List[str]) -> str:
+def absatz_zu_typst(zeilen_im_absatz: List[str], sprache: str = "de") -> str:
     """Wandelt die Zeilen eines Absatzes unter Wahrung manueller Zeilenumbrüche in Typst um."""
     if not zeilen_im_absatz:
         return ""
     if len(zeilen_im_absatz) == 1:
-        return inhalt_zu_typst(zeilen_im_absatz[0].strip())
+        return inhalt_zu_typst(zeilen_im_absatz[0].strip(), sprache=sprache)
 
     saubere_zeilen = [z.strip() for z in zeilen_im_absatz if z.strip()]
     if not saubere_zeilen:
         return ""
 
+    quote_zustand = AnfuehrungszeichenZustand()
     hat_explizite_umbrueche = any(
         orig.endswith("  ") or orig.rstrip().endswith("\\") for orig in zeilen_im_absatz
     )
@@ -337,7 +566,7 @@ def absatz_zu_typst(zeilen_im_absatz: List[str]) -> str:
                 continue
             if s_z.endswith("\\"):
                 s_z = s_z[:-1].strip()
-            formatiert.append(inhalt_zu_typst(s_z))
+            formatiert.append(inhalt_zu_typst(s_z, sprache=sprache, quote_zustand=quote_zustand))
         return " #linebreak()\n".join(formatiert)
 
     teile: List[str] = []
@@ -348,7 +577,7 @@ def absatz_zu_typst(zeilen_im_absatz: List[str]) -> str:
         umbruch = orig.endswith("  ") or orig.rstrip().endswith("\\")
         if s_z.endswith("\\"):
             s_z = s_z[:-1].strip()
-        esc = inhalt_zu_typst(s_z)
+        esc = inhalt_zu_typst(s_z, sprache=sprache, quote_zustand=quote_zustand)
         if umbruch:
             esc += " #linebreak()"
         teile.append(esc)
@@ -402,7 +631,7 @@ def initial_anwenden(
     )
 
 
-def tabelle_zu_typst(tabellen_zeilen: List[str]) -> str:
+def tabelle_zu_typst(tabellen_zeilen: List[str], sprache: str = "de") -> str:
     """Konvertiert eine Markdown-Tabelle in eine Typst-Tabelle."""
     if len(tabellen_zeilen) < 2:
         return ""
@@ -431,7 +660,7 @@ def tabelle_zu_typst(tabellen_zeilen: List[str]) -> str:
         ausrichtungen.append("left")
     ausrichtung_feld = ", ".join(ausrichtungen[:spalten])
 
-    zellen: List[str] = [f"[#strong[{inhalt_zu_typst(h)}]]" for h in kopf]
+    zellen: List[str] = [f"[#strong[{inhalt_zu_typst(h, sprache=sprache)}]]" for h in kopf]
     for zeile in tabellen_zeilen[daten_start:]:
         s_zeile = zeile.strip()
         if not s_zeile or "|" not in s_zeile:
@@ -440,7 +669,7 @@ def tabelle_zu_typst(tabellen_zeilen: List[str]) -> str:
         while len(werte) < spalten:
             werte.append("")
         for wert in werte[:spalten]:
-            zellen.append(f"[{inhalt_zu_typst(wert)}]")
+            zellen.append(f"[{inhalt_zu_typst(wert, sprache=sprache)}]")
 
     zellen_block = ",\n      ".join(zellen)
     return (
@@ -467,13 +696,14 @@ def ueberschrift_typst_erzeugen(
     leerzeilen_davor: int,
     leerzeilen_danach: int,
     hat_inhalt_davor: bool = True,
+    sprache: str = "de",
 ) -> str:
     """Erzeugt einen Typst-Überschriftenblock anhand der Formatprofil-Vorgaben."""
     profil = format_profil_holen(fmt)
     h_text = (
-        inhalt_zu_typst(ueberschrift_text)
+        inhalt_zu_typst(ueberschrift_text, sprache=sprache)
         if any(z in ueberschrift_text for z in ("*", "_", "`", "—", "["))
-        else typst_maskieren(ueberschrift_text)
+        else typst_maskieren(ueberschrift_text, sprache=sprache)
     )
     h_schrift_arg = ueberschrift_schrift if ueberschrift_schrift else "none"
 
@@ -712,7 +942,7 @@ def _ist_gruppierte_zeile(
     return ist_einzelner_satz(flach) or bool(re.match(r"^\d{1,2}\.\d{1,2}\.\d{2,4}$|^\d{4}-\d{2}-\d{2}$", flach))
 
 
-def _listenblock_zu_typst(zeilen_im_absatz: List[str], abstand_oben: str) -> str:
+def _listenblock_zu_typst(zeilen_im_absatz: List[str], abstand_oben: str, sprache: str = "de") -> str:
     """Wandelt nummerierte und unnummerierte Listen in Typst-Syntax um."""
     listen_zeilen: List[str] = []
     for z in zeilen_im_absatz:
@@ -723,11 +953,11 @@ def _listenblock_zu_typst(zeilen_im_absatz: List[str], abstand_oben: str) -> str
         if m_num:
             nr = int(m_num.group(1))
             listen_praefix = f"{nr}." if (not listen_zeilen and nr > 1) else "+"
-            listen_zeilen.append(f"{listen_praefix} {inhalt_zu_typst(m_num.group(2))}\n")
+            listen_zeilen.append(f"{listen_praefix} {inhalt_zu_typst(m_num.group(2), sprache=sprache)}\n")
         elif s_z.startswith(("- ", "* ", "• ")):
-            listen_zeilen.append(f"- {inhalt_zu_typst(re.sub(r'^[-*•]\s+', '', s_z))}\n")
+            listen_zeilen.append(f"- {inhalt_zu_typst(re.sub(r'^[-*•]\s+', '', s_z), sprache=sprache)}\n")
         else:
-            listen_zeilen.append(f"  {inhalt_zu_typst(s_z)}\n")
+            listen_zeilen.append(f"  {inhalt_zu_typst(s_z, sprache=sprache)}\n")
     return f"{abstand_oben}{''.join(listen_zeilen)}"
 
 
@@ -741,6 +971,7 @@ def textkoerper_zu_typst(
     fmt: str = STANDARD_FORMAT,
     literatur_aus: bool = False,
     blocksatz: Optional[bool] = None,
+    sprache: str = "de",
 ) -> Tuple[str, List[str], List[str], Optional[str], bool]:
     """Parst reine Text- und Markdownzeilen in Typst-Elemente samt Quellen- und Bilderfassung."""
     profil: FormatProfil = format_profil_holen(fmt)
@@ -794,7 +1025,7 @@ def textkoerper_zu_typst(
             and any(re.match(r"^[\s:\-\|]+$", z.strip()) for z in zeilen_im_absatz[1:3])
         )
         if ist_tabelle:
-            tbl_code = tabelle_zu_typst(zeilen_im_absatz)
+            tbl_code = tabelle_zu_typst(zeilen_im_absatz, sprache=sprache)
             if tbl_code:
                 typst_elemente.append(f"{abstand_oben}{tbl_code}")
                 letztes_war_fliesstext = False
@@ -818,6 +1049,7 @@ def textkoerper_zu_typst(
                     beschriftung=unterschrift_text,
                     bildunterschrift_groesse=bildunterschrift_groesse,
                     blocksatz=mit_blocksatz,
+                    sprache=sprache,
                 )
                 typst_elemente.append(f"{abstand_oben}{fig_code}")
             else:
@@ -830,7 +1062,7 @@ def textkoerper_zu_typst(
             zitat_text = " ".join(re.sub(r"^>\s*", "", z).strip() for z in zeilen_im_absatz)
             typst_elemente.append(
                 f'{abstand_oben}#block(width: 100%, inset: (left: 4.5mm, y: 2.2mm), stroke: (left: 2pt + rgb("#000000")), above: 1.2em, below: 1.6em)'
-                f'[#par(leading: 0.52em)[#text(style: "italic", fill: rgb("#000000"))[{inhalt_zu_typst(zitat_text)}]]]\n'
+                f'[#par(leading: 0.52em)[#text(style: "italic", fill: rgb("#000000"))[{inhalt_zu_typst(zitat_text, sprache=sprache)}]]]\n'
             )
             letztes_war_fliesstext = False
             continue
@@ -871,7 +1103,7 @@ def textkoerper_zu_typst(
                 ende_idx += 1
 
             if ende_idx - i >= 2:
-                gruppen_zeilen = [inhalt_zu_typst(absaetze[k].text.strip()) for k in range(i, ende_idx)]
+                gruppen_zeilen = [inhalt_zu_typst(absaetze[k].text.strip(), sprache=sprache) for k in range(i, ende_idx)]
                 for k in range(i + 1, ende_idx):
                     zu_ueberspringen.add(k)
                 gruppen_inhalt = " #linebreak()\n    ".join(gruppen_zeilen)
@@ -928,6 +1160,7 @@ def textkoerper_zu_typst(
                     leerzeilen_davor=block.blank_lines_before,
                     leerzeilen_danach=leer_danach,
                     hat_inhalt_davor=bool(typst_elemente),
+                    sprache=sprache,
                 )
             )
             letztes_war_ueberschrift = True
@@ -953,12 +1186,12 @@ def textkoerper_zu_typst(
 
         # 8. Aufzählungslisten & nummerierte Listen
         if erste_zeile.startswith(("- ", "* ", "• ")) or bool(re.match(r"^\d+[\.\)]\s+", erste_zeile)):
-            typst_elemente.append(_listenblock_zu_typst(zeilen_im_absatz, abstand_oben))
+            typst_elemente.append(_listenblock_zu_typst(zeilen_im_absatz, abstand_oben, sprache=sprache))
             letztes_war_fliesstext = False
             continue
 
         # 9. Regulärer Fließtextabsatz (optional mit Initial)
-        absatz_typst = absatz_zu_typst(block.raw_lines)
+        absatz_typst = absatz_zu_typst(block.raw_lines, sprache=sprache)
         if mit_initial and not erster_fliesstext_fertig and initial_anwendbar(block.raw_lines):
             init_schrift = (
                 schriftart_fuer_schluessel(profil.initial_schrift)

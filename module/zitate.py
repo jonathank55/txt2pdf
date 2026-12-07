@@ -25,7 +25,7 @@ from .markdown_typst import (
     typst_zeichenkette_maskieren,
     url_bereinigen,
 )
-from .textanalyse import isbn_bereinigen, isbns_extrahieren
+from .textanalyse import isbn_bereinigen, isbns_extrahieren, sprachcode_fuer_typst
 from .web_metadaten import (
     AKTUELLE_CACHE_VERSION,
     _HtmlMetadatenParser,
@@ -849,7 +849,7 @@ def _autor_im_kontext_finden(
     return None
 
 
-def zitat_nach_apa7(rohzitat: str, kontext_text: str = "") -> Dict[str, str]:
+def zitat_nach_apa7(rohzitat: str, kontext_text: str = "", sprache: Optional[str] = None) -> Dict[str, str]:
     """Formatiert eine Literaturangabe, eine ISBN, eine DOI oder eine URL nach APA 7."""
     sauber = rohzitat.strip()
     if not sauber:
@@ -860,11 +860,16 @@ def zitat_nach_apa7(rohzitat: str, kontext_text: str = "") -> Dict[str, str]:
         return {}
 
     ist_en = False
-    if kontext_text:
-        en_woerter = {"the", "and", "in", "of", "to", "with", "is", "for", "references"}
-        stichprobe = set(re.findall(r"\b[a-z]+\b", kontext_text.lower()))
-        if len(stichprobe & en_woerter) >= 4:
-            ist_en = True
+    if sprache is not None:
+        eff_sprache = sprachcode_fuer_typst(sprache, standard="de")
+        ist_en = eff_sprache == "en"
+    else:
+        if kontext_text:
+            en_woerter = {"the", "and", "in", "of", "to", "with", "is", "for", "references"}
+            stichprobe = set(re.findall(r"\b[a-z]+\b", kontext_text.lower()))
+            if len(stichprobe & en_woerter) >= 4:
+                ist_en = True
+        eff_sprache = "en" if ist_en else "de"
 
     # 1. ISBN
     isbns = isbns_extrahieren(sauber)
@@ -883,12 +888,12 @@ def zitat_nach_apa7(rohzitat: str, kontext_text: str = "") -> Dict[str, str]:
                 re.I,
             )
             extra = f" ({m_extra.group(0).strip()})" if m_extra else ""
-            autor_teil = typst_maskieren(str(autor_w))
+            autor_teil = typst_maskieren(str(autor_w), sprache=eff_sprache)
             if not autor_teil.endswith("."):
                 autor_teil += "."
             clean_t = re.sub(r"^_*([^_]+)_*$", r"\1", str(titel_w)).strip().rstrip(".")
-            titel_teil = f"_{typst_maskieren(clean_t)}_{typst_maskieren(extra)}."
-            verlag_teil = f" {typst_maskieren(str(verlag_w))}." if verlag_w else ""
+            titel_teil = f"_{typst_maskieren(clean_t, sprache=eff_sprache)}_{typst_maskieren(extra)}."
+            verlag_teil = f" {typst_maskieren(str(verlag_w), sprache=eff_sprache)}." if verlag_w else ""
             formatiert = f"{autor_teil} ({jahr_w}). {titel_teil}{verlag_teil}".strip()
             return {
                 "sort_key": str(autor_w).lower(),
@@ -905,17 +910,17 @@ def zitat_nach_apa7(rohzitat: str, kontext_text: str = "") -> Dict[str, str]:
     if m_kap_hrsg:
         d = m_kap_hrsg.groupdict()
         auth_apa = autorenname_nach_apa(d["author"]) or d["author"].strip()
-        auth_teil = typst_maskieren(auth_apa)
+        auth_teil = typst_maskieren(auth_apa, sprache=eff_sprache)
         if not auth_teil.endswith("."):
             auth_teil += "."
-        kap_teil = typst_maskieren(d["chapter"].strip().rstrip(".")) + "."
+        kap_teil = typst_maskieren(d["chapter"].strip().rstrip("."), sprache=eff_sprache) + "."
         ed_lbl = d.get("ed_label") or ("Ed." if ist_en else "Hrsg.")
-        in_teil = f"In {typst_maskieren(d['editor'].strip())} ({typst_maskieren(ed_lbl)}),"
+        in_teil = f"In {typst_maskieren(d['editor'].strip(), sprache=eff_sprache)} ({typst_maskieren(ed_lbl)}),"
         buch_sauber = re.sub(r"^_*([^_]+)_*$", r"\1", d["book"]).strip().rstrip(".")
         seiten = d.get("pages")
         seiten_zusatz = f" ({'pp. ' if ist_en else 'S. '}{seiten})" if seiten else ""
-        buch_teil = f"_{typst_maskieren(buch_sauber)}_{typst_maskieren(seiten_zusatz)}."
-        verlag_teil = f" {typst_maskieren(d['publisher'].strip().rstrip('.'))}."
+        buch_teil = f"_{typst_maskieren(buch_sauber, sprache=eff_sprache)}_{typst_maskieren(seiten_zusatz)}."
+        verlag_teil = f" {typst_maskieren(d['publisher'].strip().rstrip('.'), sprache=eff_sprache)}."
         return {
             "sort_key": auth_apa.lower(),
             "formatted": f"{auth_teil} ({d['year'].strip()}). {kap_teil} {in_teil} {buch_teil}{verlag_teil}".strip(),
@@ -931,15 +936,15 @@ def zitat_nach_apa7(rohzitat: str, kontext_text: str = "") -> Dict[str, str]:
     if m_kap_ohne:
         d = m_kap_ohne.groupdict()
         auth_apa = autorenname_nach_apa(d["author"]) or d["author"].strip()
-        auth_teil = typst_maskieren(auth_apa)
+        auth_teil = typst_maskieren(auth_apa, sprache=eff_sprache)
         if not auth_teil.endswith("."):
             auth_teil += "."
-        kap_teil = typst_maskieren(d["chapter"].strip().rstrip(".")) + "."
+        kap_teil = typst_maskieren(d["chapter"].strip().rstrip("."), sprache=eff_sprache) + "."
         buch_sauber = re.sub(r"^_*([^_]+)_*$", r"\1", d["book"]).strip().rstrip(".")
         seiten = d.get("pages")
         seiten_zusatz = f" ({'pp. ' if ist_en else 'S. '}{seiten})" if seiten else ""
-        buch_teil = f"In _{typst_maskieren(buch_sauber)}_{typst_maskieren(seiten_zusatz)}."
-        verlag_teil = f" {typst_maskieren(d['publisher'].strip().rstrip('.'))}."
+        buch_teil = f"In _{typst_maskieren(buch_sauber, sprache=eff_sprache)}_{typst_maskieren(seiten_zusatz)}."
+        verlag_teil = f" {typst_maskieren(d['publisher'].strip().rstrip('.'), sprache=eff_sprache)}."
         return {
             "sort_key": auth_apa.lower(),
             "formatted": f"{auth_teil} ({d['year'].strip()}). {kap_teil} {buch_teil}{verlag_teil}".strip(),
@@ -955,14 +960,14 @@ def zitat_nach_apa7(rohzitat: str, kontext_text: str = "") -> Dict[str, str]:
     if m_buch_aufl and not m_buch_aufl.group("book").lower().startswith("http"):
         d = m_buch_aufl.groupdict()
         auth_apa = autorenname_nach_apa(d["author"]) or d["author"].strip()
-        auth_teil = typst_maskieren(auth_apa)
+        auth_teil = typst_maskieren(auth_apa, sprache=eff_sprache)
         if not auth_teil.endswith("."):
             auth_teil += "."
         buch_sauber = re.sub(r"^_*([^_]+)_*$", r"\1", d["book"]).strip().rstrip(".")
         ed_w = d.get("edition") or (f"S. {d['pages']}" if d.get("pages") else "")
         ed_zusatz = f" ({ed_w.strip()})" if ed_w else ""
-        buch_teil = f"_{typst_maskieren(buch_sauber)}_{typst_maskieren(ed_zusatz)}."
-        verlag_teil = f" {typst_maskieren(d['publisher'].strip().rstrip('.'))}."
+        buch_teil = f"_{typst_maskieren(buch_sauber, sprache=eff_sprache)}_{typst_maskieren(ed_zusatz, sprache=eff_sprache)}."
+        verlag_teil = f" {typst_maskieren(d['publisher'].strip().rstrip('.'), sprache=eff_sprache)}."
         return {
             "sort_key": auth_apa.lower(),
             "formatted": f"{auth_teil} ({d['year'].strip()}). {buch_teil}{verlag_teil}".strip(),
@@ -977,12 +982,12 @@ def zitat_nach_apa7(rohzitat: str, kontext_text: str = "") -> Dict[str, str]:
         teile = re.split(r"(?<!\b[A-ZÄÖÜ])\.\s+(?=[A-ZÄÖÜ])", rest)
         if len(teile) == 2:
             auth_apa = autorenname_nach_apa(m_buch.group("author")) or m_buch.group("author").strip()
-            auth_teil = typst_maskieren(auth_apa)
+            auth_teil = typst_maskieren(auth_apa, sprache=eff_sprache)
             if not auth_teil.endswith("."):
                 auth_teil += "."
             buch_sauber = re.sub(r"^_*([^_]+)_*$", r"\1", teile[0]).strip().rstrip(".")
-            buch_teil = f"_{typst_maskieren(buch_sauber)}._"
-            verlag_teil = f" {typst_maskieren(teile[1].strip().rstrip('.'))}."
+            buch_teil = f"_{typst_maskieren(buch_sauber, sprache=eff_sprache)}._"
+            verlag_teil = f" {typst_maskieren(teile[1].strip().rstrip('.'), sprache=eff_sprache)}."
             return {
                 "sort_key": auth_apa.lower(),
                 "formatted": f"{auth_teil} ({m_buch.group('year').strip()}). {buch_teil}{verlag_teil}".strip(),
@@ -1051,12 +1056,12 @@ def zitat_nach_apa7(rohzitat: str, kontext_text: str = "") -> Dict[str, str]:
     datum = datum or ("n.d." if ist_en else "o. D.")
     titel = titel or ("Untitled" if ist_en else "Ohne Titel")
 
-    autor_teil = typst_maskieren(autor)
+    autor_teil = typst_maskieren(autor, sprache=eff_sprache)
     if not autor_teil.endswith("."):
         autor_teil += "."
     clean_titel = re.sub(r"^_*([^_]+)_*$", r"\1", titel).strip().rstrip(".")
-    titel_teil = f"_{typst_maskieren(clean_titel)}._"
-    quelle_teil = f" {typst_maskieren(quelle)}." if quelle and quelle.lower() != autor.lower() else ""
+    titel_teil = f"_{typst_maskieren(clean_titel, sprache=eff_sprache)}._"
+    quelle_teil = f" {typst_maskieren(quelle, sprache=eff_sprache)}." if quelle and quelle.lower() != autor.lower() else ""
     link_teil = ""
     if saubere_url:
         url_esc = typst_zeichenkette_maskieren(saubere_url)
@@ -1087,6 +1092,7 @@ def literaturverzeichnis_typst(
     fmt: str = STANDARD_FORMAT,
     blocksatz: bool = True,
     silbentrennung: bool = True,
+    sprache: str = "de",
 ) -> str:
     """Erstellt das alphabetisch sortierte APA-7-Literaturverzeichnis in Typst (parallel aufgelöst)."""
     kandidaten: List[str] = []
@@ -1107,11 +1113,11 @@ def literaturverzeichnis_typst(
     # Paralleles Nachschlagen der Kandidaten beschleunigt Dokumente mit vielen Quellen enorm
     ergebnisse_nach_index: Dict[int, Dict[str, str]] = {}
     if len(kandidaten) == 1:
-        ergebnisse_nach_index[0] = zitat_nach_apa7(kandidaten[0], kontext_text=kontext_text)
+        ergebnisse_nach_index[0] = zitat_nach_apa7(kandidaten[0], kontext_text=kontext_text, sprache=sprache)
     else:
         with ThreadPoolExecutor(max_workers=min(6, len(kandidaten))) as pool:
             zukuenfte = {
-                pool.submit(zitat_nach_apa7, eintrag, kontext_text): idx
+                pool.submit(zitat_nach_apa7, eintrag, kontext_text, sprache): idx
                 for idx, eintrag in enumerate(kandidaten)
             }
             for fut in as_completed(zukuenfte):
@@ -1167,7 +1173,7 @@ def literaturverzeichnis_typst(
     profil = format_profil_holen(fmt)
     koerper = "\n".join(eintraege_typst)
     bib_schrift_arg = titel_schrift if titel_schrift else "none"
-    h_esc = typst_maskieren(bib_titel)
+    h_esc = typst_maskieren(bib_titel, sprache=sprache)
     zentriert = "true" if profil.bib_zentriert else "false"
     kopf = (
         f"{profil.bib_vorabstand}#render_section_heading([{h_esc}], align_center: {zentriert}, "

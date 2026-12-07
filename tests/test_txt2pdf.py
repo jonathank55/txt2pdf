@@ -39,7 +39,10 @@ from module.konfiguration import (
     standard_format_laden,
 )
 from module.markdown_typst import (
+    absatz_zu_typst,
+    anfuehrungszeichen_typografisch,
     bildpfad_aufloesen,
+    bildunterschrift_formatieren,
     inhalt_zu_typst,
     textkoerper_zu_typst,
 )
@@ -540,6 +543,8 @@ class TestMarkdownUndTextkoerper(unittest.TestCase):
         self.assertIn("#emph[Kursiv]", ausgabe)
         self.assertIn('#link("https://example.org/a\\"b")[Klick]', ausgabe)
         self.assertIn('#link("https://de.wikipedia.org/wiki/Test_(1)")[Wiki]', ausgabe)
+        self.assertIn('"code(\\"x\\")"', ausgabe)
+        self.assertNotIn('["code(\\"x\\")"]', ausgabe)
 
     def test_bildpfad_aufloesen_vorhanden_und_fehlend(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1419,6 +1424,121 @@ class TestWebMetadatenUndZitate(unittest.TestCase):
                 self.assertNotIn("Raw filename 99.pdf", res["title"])
                 self.assertTrue(len(res["title"]) > 0)
                 self.assertTrue(bool(res["year"]))
+
+
+class TestTypografischeAnfuehrungszeichen(unittest.TestCase):
+    """Prüft sprachabhängige echte Anführungszeichen und den Schutz bestehender Guillemets."""
+
+    def test_anfuehrungszeichen_je_sprache(self):
+        probe = '''"Hallo" 'Welt' "'Innen'" ('Klammer')'''
+        self.assertEqual(
+            anfuehrungszeichen_typografisch(probe, "de"),
+            "„Hallo“ ‚Welt‘ „‚Innen‘“ (‚Klammer‘)",
+        )
+        for en_art in ("en", "pt", "nl"):
+            self.assertEqual(
+                anfuehrungszeichen_typografisch(probe, en_art),
+                "“Hallo” ‘Welt’ “‘Innen’” (‘Klammer’)",
+            )
+        for romanisch in ("es", "it"):
+            self.assertEqual(
+                anfuehrungszeichen_typografisch(probe, romanisch),
+                "«Hallo» “Welt” «“Innen”» (“Klammer”)",
+            )
+        self.assertEqual(
+            anfuehrungszeichen_typografisch(probe, "fr"),
+            "«\u00a0Hallo\u00a0» “Welt” «\u00a0“Innen”\u00a0» (“Klammer”)",
+        )
+
+    def test_guillemets_und_bereits_echte_bleiben_unberuehrt(self):
+        mit_guillemets = "Er sagte: »Dies bleibt exakt so« und ›klein‹."
+        for spr in ("de", "en", "es", "fr", "it"):
+            self.assertEqual(anfuehrungszeichen_typografisch(mit_guillemets, spr), mit_guillemets)
+
+        gemischt = '''»Außen bleibt "innen wird deutsch" und 'geht's'«'''
+        self.assertEqual(
+            anfuehrungszeichen_typografisch(gemischt, "de"),
+            "»Außen bleibt „innen wird deutsch“ und ‚geht’s‘«",
+        )
+        self.assertEqual(
+            anfuehrungszeichen_typografisch(gemischt, "en"),
+            "»Außen bleibt “innen wird deutsch” und ‘geht’s’«",
+        )
+
+    def test_apostrophe_elisionen_und_mehrzeilige_absaetze(self):
+        de_text = "Max 'M.' Mustermann liest Max' Buch in den '60er Jahren. 's geht's, D'accord, Rock 'n' Roll!"
+        self.assertEqual(
+            anfuehrungszeichen_typografisch(de_text, "de"),
+            "Max ‚M.‘ Mustermann liest Max’ Buch in den ’60er Jahren. ’s geht’s, D’accord, Rock ’n’ Roll!",
+        )
+        self.assertEqual(
+            anfuehrungszeichen_typografisch("'Das ist Max' Buch'", "de"),
+            "‚Das ist Max’ Buch‘",
+        )
+        absatz = absatz_zu_typst(
+            [
+                "Er schrieb: \"Dies ist ein 'langes Zitat",
+                "über zwei Zeilen' mit Ende.\"",
+            ],
+            sprache="de",
+        )
+        self.assertIn("„Dies ist ein ‚langes Zitat", absatz)
+        self.assertIn("über zwei Zeilen‘ mit Ende.“", absatz)
+
+    def test_markdown_code_und_links_behalten_rohe_anfuehrungszeichen(self):
+        ausgabe = inhalt_zu_typst(
+            '''Der [Artikel "Test"](https://example.org/a"b) und `code("x", 'y')` sowie **"fett"**.''',
+            sprache="de",
+        )
+        self.assertIn('#link("https://example.org/a\\"b")[Artikel „Test“]', ausgabe)
+        self.assertIn(', "code(\\"x\\", \'y\')")', ausgabe)
+        self.assertIn("#strong[„fett“]", ausgabe)
+
+    def test_bildunterschrift_zitat_und_pdf_end_to_end(self):
+        unterschrift = bildunterschrift_formatieren(
+            '''Abbildung 1. "Erster Satz. Zweiter Satz." Weitere 'Info'.''',
+            sprache="de",
+        )
+        self.assertIn("#strong[Abbildung 1.] #emph[„Erster Satz.] Zweiter Satz.“ Weitere ‚Info‘.", unterschrift)
+
+        cit = zitat_nach_apa7(
+            '''Mustermann, M. (2024). "Artikel" mit 'Zusatz'. Test Verlag.''',
+            sprache="de",
+        )
+        self.assertIn("_„Artikel“ mit ‚Zusatz‘._", cit["formatted"])
+
+        if not shutil.which("typst") or not shutil.which("pdftotext"):
+            return
+
+        with tempfile.TemporaryDirectory() as tmp:
+            txt_pfad = os.path.join(tmp, "probe_de.txt")
+            pdf_pfad = os.path.join(tmp, "probe_de.pdf")
+            with open(txt_pfad, "w", encoding="utf-8") as f:
+                f.write(
+                    'Mein "Titel" mit »Guillemet«\n'
+                    "Autor: Max 'M.' Mustermann\n\n"
+                    '"Hallo Welt", sagte er, "das ist ein \'Test\' in `code("x")` und »unberührt«." '
+                    "Dies bestätigt sich in deutschen Berichten auch heute immer wieder.\n"
+                )
+            typst_src = dokument_typst_erzeugen(txt_pfad, fmt="atk")
+            self.assertIn("#set smartquote(enabled: false)", typst_src)
+            self.assertIn("‚M.‘", typst_src)
+
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                ok = datei_umwandeln(txt_pfad, ausgabepfad=pdf_pfad, format_vorgabe="atk")
+            self.assertTrue(ok)
+            pdf_text = subprocess.run(
+                ["pdftotext", pdf_pfad, "-"],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout
+            self.assertIn("Mein „Titel“ mit »Guillemet«", pdf_text)
+            self.assertIn("VON MAX ‚M.‘ MUSTERMANN", pdf_text)
+            self.assertIn('code("x")', pdf_text)
+            self.assertNotIn('„code("x")“', pdf_text)
+            self.assertIn("»unberührt«", pdf_text)
+            self.assertNotIn("allo Welt„", pdf_text)
 
 
 if __name__ == "__main__":

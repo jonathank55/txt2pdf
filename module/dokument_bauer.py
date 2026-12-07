@@ -13,7 +13,7 @@ from .konfiguration import (
     format_konfiguration_aufloesen,
     typst_umbruch_parameter,
 )
-from .markdown_typst import textkoerper_zu_typst, typst_maskieren
+from .markdown_typst import anfuehrungszeichen_typografisch, textkoerper_zu_typst, typst_maskieren
 from .schriftarten import AUTOR_AKZENT_SCHRIFT, schriftart_aufloesen
 from .textanalyse import (
     ist_autorenname,
@@ -87,9 +87,10 @@ def _kopfbereich_typst_erstellen(
     titel_schrift: str,
     titelgroesse: str,
     autor_praefix: str,
+    effektive_sprache: str = "de",
 ) -> str:
     """Erstellt die formatabhängige Vollbreite-Titelbox für Bericht- und Artikelformate."""
-    titel_esc = typst_maskieren(dok_titel)
+    titel_esc = typst_maskieren(dok_titel, sprache=effektive_sprache)
 
     if profil.kopf_typ == "artikel_zentriert":
         autor_block = ""
@@ -97,12 +98,13 @@ def _kopfbereich_typst_erstellen(
             sauber_a = dok_autor.strip()
             if not any(sauber_a.upper().startswith(p) for p in ("VON ", "BY ", "POR ")):
                 sauber_a = f"{autor_praefix}{sauber_a}"
+            sauber_a = anfuehrungszeichen_typografisch(sauber_a, sprache=effektive_sprache).upper()
             autor_block = (
                 f"\n        #v(2.5mm)\n"
-                f'        #block[#text(font: {AUTOR_AKZENT_SCHRIFT}, size: 8.5pt, weight: "regular", tracking: 0.08em, fill: rgb("#000000"))[{typst_maskieren(sauber_a.upper())}]]'
+                f'        #block[#text(font: {AUTOR_AKZENT_SCHRIFT}, size: 8.5pt, weight: "regular", tracking: 0.08em, fill: rgb("#000000"))[{typst_maskieren(sauber_a)}]]'
             )
         datum_block = (
-            f'\n        #v(1.0mm)\n        #block[#text(size: 8pt, fill: rgb("#000000"))[{typst_maskieren(dok_datum)}]]'
+            f'\n        #v(1.0mm)\n        #block[#text(size: 8pt, fill: rgb("#000000"))[{typst_maskieren(dok_datum, sprache=effektive_sprache)}]]'
             if dok_datum
             else ""
         )
@@ -130,7 +132,7 @@ def _kopfbereich_typst_erstellen(
             sauber_a = m_von.group(1).strip()
         autor_block = (
             f'\n        #v(1.4mm)\n'
-            f'        #block[#text(style: "italic", weight: "regular", fill: rgb("#000000"))[{typst_maskieren(sauber_a)}]]'
+            f'        #block[#text(style: "italic", weight: "regular", fill: rgb("#000000"))[{typst_maskieren(sauber_a, sprache=effektive_sprache)}]]'
         )
 
     if dok_datum:
@@ -146,7 +148,7 @@ def _kopfbereich_typst_erstellen(
         ]{autor_block}
       ],
       [
-        #text(fill: rgb("#000000"))[{typst_maskieren(dok_datum)}]
+        #text(fill: rgb("#000000"))[{typst_maskieren(dok_datum, sprache=effektive_sprache)}]
       ]
     )"""
     else:
@@ -218,6 +220,9 @@ def _inhalt_vorbereiten(
         trenner_t = [""] if _leerzeile_danach(gefundener_titel) else []
         koerper_zeilen = [gefundener_titel] + trenner_t + list(koerper_zeilen)
 
+    hinweis = sprache_aus_dateiname(basisname)
+    effektive_sprache = sprache_erkennen(rohtext, profil.standardsprache, dateiname_hinweis=hinweis)
+
     dok_ordner = os.path.dirname(abs_eingabe)
     koerper_text, urls, explizite_bib, bib_ueberschrift, hat_einzuege = textkoerper_zu_typst(
         koerper_zeilen,
@@ -229,10 +234,9 @@ def _inhalt_vorbereiten(
         fmt=profil.schluessel,
         literatur_aus=literatur_aus,
         blocksatz=blocksatz,
+        sprache=effektive_sprache,
     )
 
-    hinweis = sprache_aus_dateiname(basisname)
-    effektive_sprache = sprache_erkennen(rohtext, profil.standardsprache, dateiname_hinweis=hinweis)
     return (
         koerper_text,
         dok_titel,
@@ -294,6 +298,7 @@ def _apa_typst_bauen(
   weight: "regular",
   lang: "{effektive_sprache}"{silben_zeilen}
 )
+#set smartquote(enabled: false)
 #set par(
   justify: {blocksatz_direktive},{wortabstand_zeile}{linebreaks_zeile}
   leading: {profil.zeilenabstand},
@@ -314,13 +319,13 @@ def _apa_typst_bauen(
   #show "_": "_" + sym.zws
   #show "/": "/" + sym.zws
   #set par(justify: false, leading: {profil.zeilenabstand}, first-line-indent: 0pt)
-  #text(weight: "bold", hyphenate: false)[{typst_maskieren(dok_titel)}]
+  #text(weight: "bold", hyphenate: false)[{typst_maskieren(dok_titel, sprache=effektive_sprache)}]
   #v(24pt)
-  #text()[{typst_maskieren(dok_autor or "")}]
+  #text()[{typst_maskieren(dok_autor or "", sprache=effektive_sprache)}]
   #linebreak()
   #text()[California Lutheran University]
   #linebreak()
-  #text()[{typst_maskieren(dok_datum or "")}]
+  #text()[{typst_maskieren(dok_datum or "", sprache=effektive_sprache)}]
 ]
 
 #pagebreak()
@@ -329,7 +334,7 @@ def _apa_typst_bauen(
   #show "_": "_" + sym.zws
   #show "/": "/" + sym.zws
   #set par(justify: false, leading: {profil.zeilenabstand}, first-line-indent: 0pt)
-  #text(weight: "bold", hyphenate: false)[{typst_maskieren(dok_titel)}]
+  #text(weight: "bold", hyphenate: false)[{typst_maskieren(dok_titel, sprache=effektive_sprache)}]
 ]
 #v(1.2em)
 
@@ -368,6 +373,7 @@ def _standard_typst_bauen(
         titel_schrift=titel_schrift,
         titelgroesse=titelgroesse,
         autor_praefix=autor_praefix,
+        effektive_sprache=effektive_sprache,
     )
     blocksatz_direktive = "true" if end_blocksatz else "false"
     trennung_direktive = "true" if end_silbentrennung else "false"
@@ -409,6 +415,7 @@ def _standard_typst_bauen(
   hyphenate: {trennung_direktive},
   costs: {kosten_direktive}
 )
+#set smartquote(enabled: false)
 
 #set par(
   justify: {blocksatz_direktive},{wortabstand_grenzen}
@@ -526,6 +533,7 @@ def dokument_typst_erzeugen(
             fmt=profil.schluessel,
             blocksatz=end_blocksatz,
             silbentrennung=end_silbentrennung,
+            sprache=effektive_sprache,
         )
     )
 
