@@ -11,6 +11,7 @@ from .konfiguration import (
     TYPST_BLOCKSATZ_LIMITS,
     FormatProfil,
     format_profil_holen,
+    typst_umbruch_parameter,
 )
 from .markdown_typst import textkoerper_zu_typst, typst_maskieren
 from .schriftarten import AUTOR_AKZENT_SCHRIFT, schriftart_aufloesen
@@ -263,14 +264,19 @@ def _apa_typst_bauen(
     apa_quellen = f"\n#pagebreak()\n{literatur_typst}" if literatur_typst else ""
     makro_block = _abschnitt_ueberschrift_makro(schriftgroesse_str, profil.zeilenabstand, ", first-line-indent: 0pt")
 
+    kosten_direktive, zeilenumbruch_direktive = typst_umbruch_parameter(end_blocksatz, end_silbentrennung)
     silben_zeilen = (
-        ",\n  hyphenate: true,\n  costs: (hyphenation: 5%, orphan: 150%, widow: 150%)"
+        f",\n  hyphenate: true,\n  costs: {kosten_direktive}"
         if end_silbentrennung
         else ""
     )
     blocksatz_direktive = "true" if end_blocksatz else "false"
     wortabstand_zeile = f"\n  {TYPST_BLOCKSATZ_LIMITS}," if end_blocksatz else ""
-    linebreaks_zeile = '\n  linebreaks: "optimized",' if end_blocksatz else ""
+    linebreaks_zeile = (
+        f'\n  linebreaks: "{zeilenumbruch_direktive}",'
+        if (end_blocksatz or end_silbentrennung)
+        else ""
+    )
 
     return f"""#show link: set text(fill: rgb("{profil.linkfarbe}"))
 #set page(
@@ -363,13 +369,8 @@ def _standard_typst_bauen(
     )
     blocksatz_direktive = "true" if end_blocksatz else "false"
     trennung_direktive = "true" if end_silbentrennung else "false"
-    zeilenumbruch_direktive = "optimized" if end_blocksatz else "simple"
+    kosten_direktive, zeilenumbruch_direktive = typst_umbruch_parameter(end_blocksatz, end_silbentrennung)
     wortabstand_grenzen = f"\n  {TYPST_BLOCKSATZ_LIMITS}," if end_blocksatz else ""
-    kosten_direktive = (
-        "(hyphenation: 5%, orphan: 150%, widow: 150%)"
-        if end_silbentrennung
-        else "(orphan: 150%, widow: 150%)"
-    )
     makro_block = _abschnitt_ueberschrift_makro(schriftgroesse_str, profil.zeilenabstand)
 
     return f"""#import "@preview/droplet:0.3.1": dropcap
@@ -489,7 +490,13 @@ def dokument_typst_erzeugen(
         end_bib_titel = bib_ueberschrift or standard_bib_titel
 
     end_blocksatz = profil.blocksatz if linksbuendig is None else (not linksbuendig)
-    end_silbentrennung = profil.silbentrennung if silbentrennung is None else bool(silbentrennung)
+    if silbentrennung is not None:
+        end_silbentrennung = bool(silbentrennung)
+    elif linksbuendig is True:
+        # Im Flattersatz (-F) bleibt Silbentrennung deaktiviert, sofern nicht -S erzwungen wird.
+        end_silbentrennung = False
+    else:
+        end_silbentrennung = profil.silbentrennung
 
     literatur_typst = (
         ""

@@ -685,14 +685,25 @@ class TestSchriftartenFormateUndOfflineTypst(unittest.TestCase):
             with open(de_txt, "w", encoding="utf-8") as f:
                 f.write(deutscher_text)
 
-            # Standard BR: 12pt PT Serif, Blocksatz, Silbentrennung
+            # Standard BR: 12pt PT Serif, Blocksatz, Silbentrennung mit 200% Trennkosten
             typst_br = dokument_typst_erzeugen(de_txt, "br")
             self.assertIn('lang: "de"', typst_br)
             self.assertIn('"PT Serif"', typst_br)
             self.assertIn("size: 12pt,", typst_br)
             self.assertIn("hyphenate: true", typst_br)
+            self.assertIn("costs: (hyphenation: 200%, orphan: 150%, widow: 150%)", typst_br)
             self.assertIn("justify: true", typst_br)
+            self.assertIn('linebreaks: "optimized"', typst_br)
             self.assertIn("margin: (x: 22mm, top: 24mm, bottom: 24mm)", typst_br)
+
+            # Flattersatz (-F) ohne -S deaktiviert Silbentrennung; mit -S nutzt er optimized + 600%
+            typst_br_f = dokument_typst_erzeugen(de_txt, "br", linksbuendig=True)
+            self.assertIn("hyphenate: false", typst_br_f)
+            self.assertIn('linebreaks: "simple"', typst_br_f)
+            typst_br_fs = dokument_typst_erzeugen(de_txt, "br", linksbuendig=True, silbentrennung=True)
+            self.assertIn("hyphenate: true", typst_br_fs)
+            self.assertIn("costs: (hyphenation: 600%, orphan: 150%, widow: 150%)", typst_br_fs)
+            self.assertIn('linebreaks: "optimized"', typst_br_fs)
 
             # ATK: 9pt Faustina, Dropcap, 3 Spalten
             typst_atk = dokument_typst_erzeugen(de_txt, "atk")
@@ -723,6 +734,7 @@ class TestSchriftartenFormateUndOfflineTypst(unittest.TestCase):
             self.assertIn("size: 10pt,", typst_apa_s)
             self.assertIn("justify: true", typst_apa_s)
             self.assertIn("hyphenate: true", typst_apa_s)
+            self.assertIn("costs: (hyphenation: 200%, orphan: 150%, widow: 150%)", typst_apa_s)
 
             # Alle 4 Randoptionen -rK, -rM, -rG, -rR prüfen
             erwartete_raender = {
@@ -742,19 +754,60 @@ class TestSchriftartenFormateUndOfflineTypst(unittest.TestCase):
             # End-to-End CLI mit -F, -B, -S und Silbentrennung-Prüfung
             hat_pdftotext = shutil.which("pdftotext") is not None
             pruefungen = [
-                (["-BR", "-B"], en_txt, "en_br_blocksatz"),
-                (["-BR", "-F"], en_txt, "en_br_flattersatz"),
-                (["-ATK", "-B"], de_txt, "de_atk_blocksatz"),
-                (["-APA", "-S"], de_txt, "de_apa_silbentrennung"),
+                (["-BR", "-B"], en_txt, "en_br_blocksatz", True),
+                (["-BR", "-F"], en_txt, "en_br_flattersatz_ohne_s", False),
+                (["-BR", "-F", "-S"], en_txt, "en_br_flattersatz_mit_s", True),
+                (["-ATK", "-B"], de_txt, "de_atk_blocksatz", True),
+                (["-APA", "-S"], de_txt, "de_apa_silbentrennung", True),
             ]
-            for flags, eingabe, name in pruefungen:
+            for flags, eingabe, name, erwartet_trennung in pruefungen:
                 pdf_pfad = os.path.join(tmp, f"{name}.pdf")
                 with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                     code = hauptprogramm(flags + ["-o", pdf_pfad, eingabe])
                 self.assertEqual(code, 0, f"Umwandlung für '{name}' fehlgeschlagen")
                 self.assertTrue(os.path.isfile(pdf_pfad))
                 if hat_pdftotext:
-                    self.assertGreater(_trennungen_im_pdf(pdf_pfad), 0, f"Keine Silbentrennung in '{name}'")
+                    anzahl = _trennungen_im_pdf(pdf_pfad)
+                    if erwartet_trennung:
+                        self.assertGreater(anzahl, 0, f"Keine Silbentrennung in '{name}'")
+                    else:
+                        self.assertEqual(anzahl, 0, f"Unerwartete Silbentrennung in '{name}'")
+
+            # Realistischer Fließtext: Silbentrennung bleibt zurückhaltend (< 25 % der Zeilen)
+            normal_text = (
+                "Die wirtschaftliche Entwicklung europäischer Innenstädte steht gegenwärtig vor einem "
+                "tiefgreifenden Wandel. Während klassische Einzelhandelsflächen unter dem Druck veränderter "
+                "Konsumgewohnheiten leiden, gewinnen gemischt genutzte Quartiere mit Gastronomie, Handwerk "
+                "und kulturellen Angeboten deutlich an Bedeutung.\n\n"
+                "Ein wesentlicher Erfolgsfaktor liegt in der systematischen Verknüpfung von Verkehrsplanung "
+                "und lokaler Aufenthaltsqualität. Wenn Straßenräume beruhigt, Fußwege verbreitert und "
+                "schattige Aufenthaltsbereiche geschaffen werden, steigt nachweislich die Verweildauer.\n\n"
+                "Auch digitale Werkzeuge leisten heute einen wichtigen Beitrag zur Standortbewertung. "
+                "Anhand anonymisierter Bewegungsdaten und demografischer Prognosen lassen sich Potenziale "
+                "einzelner Straßenzüge wesentlich genauer einschätzen als noch vor wenigen Jahren.\n"
+            )
+            normal_pfad = os.path.join(tmp, "normal_de.txt")
+            with open(normal_pfad, "w", encoding="utf-8") as f:
+                f.write(normal_text)
+            for fmt_flag in ("-BR", "-ATK"):
+                pdf_norm = os.path.join(tmp, f"normal_{fmt_flag.lstrip('-')}.pdf")
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    code = hauptprogramm([fmt_flag, "-o", pdf_norm, normal_pfad])
+                self.assertEqual(code, 0)
+                if hat_pdftotext:
+                    trennungen = _trennungen_im_pdf(pdf_norm)
+                    bbox_norm = subprocess.check_output(["pdftotext", "-bbox", pdf_norm, "-"], text=True)
+                    spalten_breite = 295 if fmt_flag == "-BR" else 195
+                    zeilen_koord = {
+                        (int(float(m.group(1)) // spalten_breite), round(float(m.group(2)), 1))
+                        for m in re.finditer(r'<word xMin="([\d.]+)" yMin="([\d.]+)"', bbox_norm)
+                    }
+                    self.assertGreater(len(zeilen_koord), 20)
+                    self.assertLess(
+                        trennungen / len(zeilen_koord),
+                        0.25,
+                        f"Zu aggressive Silbentrennung in {fmt_flag}: {trennungen}/{len(zeilen_koord)}",
+                    )
 
     def test_literatur_aus_behaelt_links_klickbar_ohne_literaturverzeichnis(self):
         text = (

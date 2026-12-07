@@ -18,6 +18,7 @@ from .konfiguration import (
     TYPST_BLOCKSATZ_LIMITS,
     ZITATE_CACHE_DATEI,
     format_profil_holen,
+    typst_umbruch_parameter,
 )
 from .markdown_typst import (
     typst_maskieren,
@@ -1176,7 +1177,7 @@ def literaturverzeichnis_typst(
 
     trennung_direktive = "true" if silbentrennung else "false"
     blocksatz_direktive = "true" if blocksatz else "false"
-    zeilenumbruch_direktive = "optimized" if blocksatz else "simple"
+    kosten_direktive, zeilenumbruch_direktive = typst_umbruch_parameter(blocksatz, silbentrennung)
     wortabstand_grenzen = (
         f"\n  {TYPST_BLOCKSATZ_LIMITS},"
         if blocksatz
@@ -1191,7 +1192,7 @@ def literaturverzeichnis_typst(
   show ".": "." + sym.zws
   it
 }}
-#set text(font: {schrift_angabe}, size: {schriftgroesse}, hyphenate: {trennung_direktive})
+#set text(font: {schrift_angabe}, size: {schriftgroesse}, hyphenate: {trennung_direktive}, costs: {kosten_direktive})
 #set par(
   hanging-indent: {par_haengend},
   first-line-indent: 0pt,

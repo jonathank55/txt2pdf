@@ -47,6 +47,19 @@ STANDARD_FORMAT = "br"
 TYPST_BLOCKSATZ_LIMITS = (
     "justification-limits: (spacing: (min: 90%, max: 110%), tracking: (min: -0.025em, max: 0.07em))"
 )
+TYPST_SILBEN_KOSTEN_BLOCKSATZ = "200%"
+TYPST_SILBEN_KOSTEN_FLATTERSATZ = "600%"
+
+
+def typst_umbruch_parameter(blocksatz: bool, silbentrennung: bool) -> Tuple[str, str]:
+    """Liefert (costs_direktive, linebreaks_modus) passend für Blocksatz oder Flattersatz."""
+    if silbentrennung:
+        silben_kosten = TYPST_SILBEN_KOSTEN_BLOCKSATZ if blocksatz else TYPST_SILBEN_KOSTEN_FLATTERSATZ
+        kosten = f"(hyphenation: {silben_kosten}, orphan: 150%, widow: 150%)"
+    else:
+        kosten = "(orphan: 150%, widow: 150%)"
+    umbruch = "optimized" if (blocksatz or silbentrennung) else "simple"
+    return kosten, umbruch
 
 RAND_VORGABEN: Dict[str, Tuple[str, str]] = {
     "k": ("10mm", "12mm"),
