@@ -10,7 +10,7 @@ from .konfiguration import (
     RAND_VORGABEN,
     TYPST_BLOCKSATZ_LIMITS,
     FormatProfil,
-    format_profil_holen,
+    format_konfiguration_aufloesen,
     typst_umbruch_parameter,
 )
 from .markdown_typst import textkoerper_zu_typst, typst_maskieren
@@ -443,23 +443,30 @@ def dokument_typst_erzeugen(
     raender: Optional[str] = None,
     linksbuendig: Optional[bool] = None,
     silbentrennung: Optional[bool] = None,
-    literatur_aus: bool = False,
+    literatur_aus: Optional[bool] = None,
 ) -> str:
-    """Erzeugt den vollständigen Typst-Quelltext für jedes unterstützte Format (-BR, -ATK, -APA)."""
-    profil = format_profil_holen(fmt)
+    """Erzeugt den vollständigen Typst-Quelltext für jedes Format (-BR, -ATK, -APA oder Benutzerformat)."""
+    profil, vorgaben, _ = format_konfiguration_aufloesen(fmt)
+    eff_groesse = schriftgroesse if schriftgroesse is not None else vorgaben.get("schriftgroesse")
+    eff_schrift = schrift_arg if schrift_arg is not None else vorgaben.get("schrift")
+    eff_raender = raender if raender is not None else vorgaben.get("raender")
+    eff_linksbuendig = linksbuendig if linksbuendig is not None else vorgaben.get("linksbuendig")
+    eff_silbentrennung = silbentrennung if silbentrennung is not None else vorgaben.get("silbentrennung")
+    eff_literatur_aus = bool(literatur_aus) if literatur_aus is not None else bool(vorgaben.get("literatur_aus", False))
+
     abs_eingabe = os.path.abspath(eingabepfad)
     basisname = os.path.splitext(os.path.basename(abs_eingabe))[0]
 
-    basis_pt = max(6.0, min(float(schriftgroesse), 12.0)) if schriftgroesse is not None else profil.schriftgroesse_pt
+    basis_pt = max(6.0, min(float(eff_groesse), 12.0)) if eff_groesse is not None else profil.schriftgroesse_pt
     schriftgroesse_str = f"{basis_pt:g}pt"
     titelgroesse = f"{basis_pt + profil.titelgroesse_offset_pt:g}pt"
     bib_titelgroesse = f"{basis_pt + profil.bib_titelgroesse_offset_pt:g}pt"
     bildunterschrift_groesse = f"{max(basis_pt - profil.bildunterschrift_abzug_pt, 6.0):g}pt"
 
-    koerper_schrift, _ = schriftart_aufloesen(schrift_arg, profil.schluessel)
+    koerper_schrift, _ = schriftart_aufloesen(eff_schrift, profil.schluessel)
     titel_schrift = koerper_schrift
     ueberschrift_schrift = koerper_schrift if profil.ueberschrift_mit_koerperschrift else None
-    end_blocksatz = profil.blocksatz if linksbuendig is None else (not linksbuendig)
+    end_blocksatz = profil.blocksatz if eff_linksbuendig is None else (not eff_linksbuendig)
 
     (
         koerper_text,
@@ -482,20 +489,20 @@ def dokument_typst_erzeugen(
         bildunterschrift_groesse=bildunterschrift_groesse,
         titel_schrift=titel_schrift,
         ueberschrift_schrift=ueberschrift_schrift,
-        literatur_aus=literatur_aus,
+        literatur_aus=eff_literatur_aus,
         blocksatz=end_blocksatz,
     )
 
-    margin_x, margin_y = _raender_aufloesen(profil, raender)
+    margin_x, margin_y = _raender_aufloesen(profil, eff_raender)
     standard_bib_titel, seite_wort, von_wort, autor_praefix = _sprach_beschriftungen(effektive_sprache)
     if profil.kopf_typ == "apa_titelseite":
         end_bib_titel = bib_ueberschrift or ("References" if effektive_sprache == "en" else standard_bib_titel)
     else:
         end_bib_titel = bib_ueberschrift or standard_bib_titel
 
-    if silbentrennung is not None:
-        end_silbentrennung = bool(silbentrennung)
-    elif linksbuendig is True:
+    if eff_silbentrennung is not None:
+        end_silbentrennung = bool(eff_silbentrennung)
+    elif eff_linksbuendig is True:
         # Im Flattersatz (-F) bleibt Silbentrennung deaktiviert, sofern nicht -S erzwungen wird.
         end_silbentrennung = False
     else:
@@ -503,7 +510,7 @@ def dokument_typst_erzeugen(
 
     literatur_typst = (
         ""
-        if literatur_aus
+        if eff_literatur_aus
         else literaturverzeichnis_typst(
             urls=urls,
             explizite_eintraege=explizite_bib,

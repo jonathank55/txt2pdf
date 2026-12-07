@@ -370,6 +370,8 @@ def initial_anwendbar(rohzeilen: List[str]) -> bool:
         return False
     if rohtext.startswith(("- ", "* ", "• ")) or re.match(r"^\d+[\.\)]\s+", rohtext):
         return False
+    if re.match(r"^(?:https?://|doi:|10\.\d{4,9}/)", rohtext, re.IGNORECASE):
+        return False
     if ist_autorenname(rohtext):
         return False
     if re.match(rf"^(?:{BIBLIOGRAFIE_WOERTER_MUSTER})\b:?\s*$", rohtext, re.IGNORECASE):
@@ -386,7 +388,7 @@ def initial_anwenden(
 ) -> str:
     """Umschließt den ersten Fließtextabsatz mit einem droplet-Initial."""
     s = inhalt.strip()
-    if not s or s.startswith(("#dropcap", "#table", "- ", "#grid", "#align")):
+    if not s or s.startswith(("#dropcap", "#table", "- ", "#grid", "#align", "#link", "#box")):
         return s
     schrift = schrift_angabe if schrift_angabe else '("Libre Baskerville", "PT Serif")'
     gewicht_zusatz = f', weight: "{gewicht}"' if gewicht else ""

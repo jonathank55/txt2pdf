@@ -67,7 +67,8 @@ Ohne explizite Formatangabe nutzt `txt2pdf` das gespeicherte Standardformat (wer
 - `-o <AUSGABEPFAD>`: Ausgabedatei (`.pdf`) festlegen; Standard ist `<DATEINAME>.pdf` im Quellordner
 - `--schriftarten-anzeigen`: Liste aller 35 verfügbaren Schriftfamilien inklusive Aliasnamen ausgeben
 - `--schriften-laden`: Fehlende Schriftdateien in `Schriftarten/` herunterladen
-- `--format-speichern <-NAME>`: Standardformat dauerhaft in `~/.config/txt2pdf/einstellungen.json` speichern (z. B. `--format-speichern -ATK`)
+- `--format-speichern <-NAME>`: Aktuell gewählte Layout-Optionen (Format, Schrift, Größe, Ränder, Satz, Trennung, Literatur) als wiederverwendbares Benutzerformat `<-NAME>` in `~/.config/txt2pdf/einstellungen.json` speichern (später aufrufbar über `txt2pdf -NAME <DATEI>`)
+- `--standardformat-setzen <-NAME>`: Standardformat dauerhaft auf ein eingebautes Format (`-BR`, `-ATK`, `-APA`) oder ein gespeichertes Benutzerformat festlegen
 
 **Sonstige Anpassungen:**
 - `-F`: Linksbündigen Flattersatz erzwingen
@@ -91,8 +92,13 @@ txt2pdf -ATK -s "EB Garamond" -g 10 -rG aufsatz.md
 # APA-Bericht mit expliziter Silbentrennung und Ausgabepfad
 txt2pdf -APA -S -o ~/Dokumente/hausarbeit.pdf entwurf.txt
 
-# Standardformat dauerhaft auf -ATK umstellen
-txt2pdf --format-speichern -ATK
+# Eigenes Format aus kombinierten Optionen speichern und verwenden
+txt2pdf -ATK -s "EB Garamond" -g 10 -rG --format-speichern -meinartikel
+txt2pdf -meinartikel aufsatz.md
+
+# Standardformat dauerhaft auf -ATK oder ein eigenes Format umstellen
+txt2pdf --standardformat-setzen -ATK
+txt2pdf --standardformat-setzen -meinartikel
 ```
 
 ## Voraussetzungen des Eingabeformats

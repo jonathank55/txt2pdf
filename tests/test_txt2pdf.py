@@ -122,6 +122,7 @@ class TestBefehlszeile(unittest.TestCase):
             "  --schriftarten-anzeigen",
             "  --schriften-laden",
             "  --format-speichern <-NAME>",
+            "  --standardformat-setzen <-NAME>",
             "Sonstige Anpassungen:",
             "  -F    Flattersatz erzwingen",
             "  -B    Blocksatz erzwingen",
@@ -158,6 +159,10 @@ class TestBefehlszeile(unittest.TestCase):
                 f"Zeile zu breit ({len(z)} > {max_rest_breite}): {z!r}",
             )
 
+        self.assertIn(
+            "  --format-speichern <-NAME>\n  --standardformat-setzen <-NAME>",
+            ausgabe,
+        )
         # Auch -h und Aufruf ohne Argumente liefern exakt dieses Menü
         puffer_h = io.StringIO()
         with contextlib.redirect_stdout(puffer_h):
@@ -240,13 +245,23 @@ class TestBefehlszeile(unittest.TestCase):
             ["-g", "abc", "datei.txt"],
             ["--format-speichern", "-br2"],
             ["--format-speichern", "-br1"],
+            ["--format-speichern", "-BR"],
+            ["--format-speichern", "-ATK"],
+            ["--format-speichern", "-APA"],
+            ["--format-speichern", "-F"],
+            ["--format-speichern", "--help"],
+            ["--standardformat-setzen", "-br2"],
+            ["--standardformat-setzen", "-unbekannt"],
         ]
-        for aufruf in ungueltige_aufrufe:
-            with self.subTest(aufruf=aufruf):
-                err = io.StringIO()
-                with contextlib.redirect_stderr(err):
-                    code = hauptprogramm(aufruf)
-                self.assertEqual(code, 2, f"Aufruf {aufruf} hätte abgelehnt werden müssen")
+        with tempfile.TemporaryDirectory() as tmp:
+            einst_datei = os.path.join(tmp, "einstellungen.json")
+            with mock.patch("module.konfiguration.EINSTELLUNGEN_DATEI", einst_datei):
+                for aufruf in ungueltige_aufrufe:
+                    with self.subTest(aufruf=aufruf):
+                        err = io.StringIO()
+                        with contextlib.redirect_stderr(err):
+                            code = hauptprogramm(aufruf)
+                        self.assertEqual(code, 2, f"Aufruf {aufruf} hätte abgelehnt werden müssen")
 
     def test_schriftarten_anzeigen(self):
         puffer_schriften = io.StringIO()
@@ -258,39 +273,104 @@ class TestBefehlszeile(unittest.TestCase):
         self.assertIn("Faustina", aus)
         self.assertIn("Tinos", aus)
 
-    def test_format_speichern_persistiert_standardformat(self):
+    def test_benutzerformat_speichern_und_standardformat_setzen(self):
         with tempfile.TemporaryDirectory() as tmp:
             einst_datei = os.path.join(tmp, "einstellungen.json")
             txt_pfad = os.path.join(tmp, "test.txt")
             pdf_pfad = os.path.join(tmp, "test.pdf")
             with open(txt_pfad, "w", encoding="utf-8") as f:
-                f.write("Erster Absatz mit genug Text für ein typografisches Initial und drei Spalten.")
+                f.write(
+                    "Erster Absatz mit genug Text für ein typografisches Initial und drei Spalten. "
+                    "Zweiter Satz folgt direkt im selben Absatz.\n\n"
+                    "Quellen\n\n"
+                    "https://example.org/quelle\n"
+                )
 
             with mock.patch("module.konfiguration.EINSTELLUNGEN_DATEI", einst_datei):
                 self.assertEqual(standard_format_laden(), "br")
 
-                out = io.StringIO()
-                with contextlib.redirect_stdout(out):
-                    code = hauptprogramm(["--format-speichern", "-ATK"])
+                # 1. Benutzerdefiniertes Format speichern (ohne das Standardformat zu ändern)
+                out_save = io.StringIO()
+                with contextlib.redirect_stdout(out_save):
+                    code = hauptprogramm([
+                        "-ATK", "-s", "EB Garamond", "-g", "10.5", "-rG", "-F", "-S", "-L",
+                        "--format-speichern", "-meinart",
+                    ])
                 self.assertEqual(code, 0)
-                self.assertIn("-ATK", out.getvalue())
+                self.assertIn("-meinart", out_save.getvalue())
+                self.assertEqual(standard_format_laden(), "br")
+
+                # Prüfe erzeugten Typst-Quelltext über gespeichertes Profil -meinart
+                typst_meinart = dokument_typst_erzeugen(txt_pfad, "meinart")
+                self.assertIn('"EB Garamond"', typst_meinart)
+                self.assertIn("size: 10.5pt,", typst_meinart)
+                self.assertIn("columns: 3", typst_meinart)
+                self.assertIn("margin: (x: 22mm, top: 24mm, bottom: 24mm)", typst_meinart)
+                self.assertIn("justify: false", typst_meinart)
+                self.assertIn("hyphenate: true", typst_meinart)
+                self.assertNotIn("Literaturverzeichnis", typst_meinart)
+                self.assertNotIn("#dropcap(\n  height: 3,\n  gap: 2pt,\n  justify: auto,\n  transform: it => text(font: (\"Libre Baskerville\", \"PT Serif\"), weight: \"regular\", it)\n)[#link", typst_meinart)
+
+                # Aufruf über CLI-Flag -meinart + temporäre Überschreibung (-g 11)
+                out_use = io.StringIO()
+                with contextlib.redirect_stdout(out_use), contextlib.redirect_stderr(io.StringIO()):
+                    code_use = hauptprogramm(["-meinart", "-o", pdf_pfad, txt_pfad])
+                self.assertEqual(code_use, 0)
+                self.assertIn("Format:   -meinart (ATK)", out_use.getvalue())
+                self.assertTrue(os.path.isfile(pdf_pfad))
+
+                typst_ueberschrieben = dokument_typst_erzeugen(txt_pfad, "meinart", schriftgroesse=11.0)
+                self.assertIn("size: 11pt,", typst_ueberschrieben)
+
+                # 2. Standardformat auf eingebautes Format (-ATK) setzen
+                out_std = io.StringIO()
+                with contextlib.redirect_stdout(out_std):
+                    code_std = hauptprogramm(["--standardformat-setzen", "-ATK"])
+                self.assertEqual(code_std, 0)
+                self.assertIn("-ATK", out_std.getvalue())
                 self.assertEqual(standard_format_laden(), "atk")
 
-                # Nachfolgende Umwandlung ohne explizites Format nutzt gespeichertes -ATK
                 out_conv = io.StringIO()
                 with contextlib.redirect_stdout(out_conv), contextlib.redirect_stderr(io.StringIO()):
                     code_conv = hauptprogramm(["-o", pdf_pfad, txt_pfad])
                 self.assertEqual(code_conv, 0)
                 self.assertIn("Format:   ATK", out_conv.getvalue())
-                self.assertTrue(os.path.isfile(pdf_pfad))
 
-                # Gleichzeitiges Speichern von -APA und Umwandeln in einem Schritt
-                out_apa = io.StringIO()
-                with contextlib.redirect_stdout(out_apa), contextlib.redirect_stderr(io.StringIO()):
-                    code_apa = hauptprogramm(["--format-speichern=-apa", "-o", pdf_pfad, txt_pfad])
-                self.assertEqual(code_apa, 0)
-                self.assertEqual(standard_format_laden(), "apa")
-                self.assertIn("Format:   APA", out_apa.getvalue())
+                # 3. Standardformat auf gespeichertes Benutzerformat (-meinart) setzen
+                out_std2 = io.StringIO()
+                with contextlib.redirect_stdout(out_std2):
+                    code_std2 = hauptprogramm(["--standardformat-setzen=-meinart"])
+                self.assertEqual(code_std2, 0)
+                self.assertEqual(standard_format_laden(), "meinart")
+
+                out_conv2 = io.StringIO()
+                with contextlib.redirect_stdout(out_conv2), contextlib.redirect_stderr(io.StringIO()):
+                    code_conv2 = hauptprogramm(["-o", pdf_pfad, txt_pfad])
+                self.assertEqual(code_conv2, 0)
+                self.assertIn("Format:   -meinart (ATK)", out_conv2.getvalue())
+
+                # 4. Speichern und direkt als Standardformat setzen in einem Aufruf
+                out_kombi = io.StringIO()
+                with contextlib.redirect_stdout(out_kombi), contextlib.redirect_stderr(io.StringIO()):
+                    code_kombi = hauptprogramm([
+                        "-APA", "-S",
+                        "--format-speichern=-apa_silben",
+                        "--standardformat-setzen=-apa_silben",
+                        "-o", pdf_pfad, txt_pfad,
+                    ])
+                self.assertEqual(code_kombi, 0)
+                self.assertEqual(standard_format_laden(), "apa_silben")
+                self.assertIn("Format:   -apa_silben (APA)", out_kombi.getvalue())
+
+                # 5. Isolierte URL unter -ATK -L darf kein Dropcap auslösen (kein droplet-Absturz)
+                url_nur_pfad = os.path.join(tmp, "nur_url.txt")
+                with open(url_nur_pfad, "w", encoding="utf-8") as f:
+                    f.write("Nur ein Link\n\nhttps://example.org/allein\n")
+                pdf_url = os.path.join(tmp, "nur_url.pdf")
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    code_url = hauptprogramm(["-ATK", "-L", "-o", pdf_url, url_nur_pfad])
+                self.assertEqual(code_url, 0)
+                self.assertTrue(os.path.isfile(pdf_url))
 
     def test_rtf_rtfd_und_entfernte_module_vollstaendig_abgelehnt(self):
         for mod_name in ("module.rtf_leser", "module.uebersetzung"):

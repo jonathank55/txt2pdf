@@ -4,15 +4,17 @@
 from dataclasses import dataclass
 import os
 import sys
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from .ausgabe import drucke_erfolg, drucke_fehler, drucke_hinweis
 from .dokument_bauer import dokument_typst_erzeugen
 from .konfiguration import (
     FORMAT_PROFILE,
     TEXT_ENDUNGEN,
+    benutzer_format_namen_pruefen,
+    benutzer_format_speichern,
+    format_konfiguration_aufloesen,
     format_namen_normalisieren,
-    format_profil_holen,
     standard_format_laden,
     standard_format_speichern,
 )
@@ -47,6 +49,7 @@ Dokumentdaten & Extras:
   --schriftarten-anzeigen
   --schriften-laden
   --format-speichern <-NAME>
+  --standardformat-setzen <-NAME>
 
 Sonstige Anpassungen:
   -F    Flattersatz erzwingen
@@ -100,9 +103,10 @@ WERT_OPTIONEN = {
     "-d",
     "-o",
     "--format-speichern",
+    "--standardformat-setzen",
 }
 
-EINZELWERT_OPTIONEN = {"-g", "--format-speichern"}
+EINZELWERT_OPTIONEN = {"-g", "--format-speichern", "--standardformat-setzen"}
 
 
 class BefehlszeilenFehler(Exception):
@@ -124,21 +128,26 @@ class Optionen:
     schriftarten_anzeigen: bool = False
     schriften_laden: bool = False
     format_speichern: Optional[str] = None
+    standardformat_setzen: Optional[str] = None
     linksbuendig: Optional[bool] = None
     silbentrennung: Optional[bool] = None
-    literatur_aus: bool = False
+    literatur_aus: Optional[bool] = None
     raender: Optional[str] = None
     eingabedatei: Optional[str] = None
 
 
 def _ist_bekanntes_schalter_token(token: str) -> bool:
-    return (
+    if (
         token.lower() in FORMAT_SCHALTER
         or token in RAND_SCHALTER
         or token in EINZEL_SCHALTER
         or token in WERT_OPTIONEN
-        or token.startswith("--format-speichern=")
-    )
+        or token.startswith(("--format-speichern=", "--standardformat-setzen="))
+    ):
+        return True
+    if token.startswith("-") and not token.startswith("--"):
+        return format_namen_normalisieren(token) is not None
+    return False
 
 
 def schriftgroesse_pruefen(wert: str) -> float:
@@ -199,10 +208,26 @@ def _wert_tokens_lesen(
     return " ".join(teile), idx
 
 
+def _benutzerformat_speichern_namen_pruefen(wert: str) -> str:
+    try:
+        return benutzer_format_namen_pruefen(wert)
+    except ValueError as err:
+        raise BefehlszeilenFehler(str(err)) from err
+
+
+def _format_auswahl_setzen(opt: Optionen, schluessel: str, roh_flag: str) -> None:
+    if opt.format_name and opt.format_name != schluessel:
+        raise BefehlszeilenFehler(
+            f"Es darf nur ein Format angegeben werden ('-{opt.format_name.upper()}' und '{roh_flag}')."
+        )
+    opt.format_name = schluessel
+
+
 def argumente_parsen(roh_args: List[str]) -> Optionen:
     """Parst und validiert alle erlaubten Befehlszeilen-Optionen deterministisch."""
     opt = Optionen()
     positions_tokens: List[str] = []
+    standard_gesetzt_roh: Optional[str] = None
     i = 0
 
     while i < len(roh_args):
@@ -214,12 +239,7 @@ def argumente_parsen(roh_args: List[str]) -> Optionen:
             continue
 
         if arg.lower() in FORMAT_SCHALTER:
-            gewaehlt = FORMAT_SCHALTER[arg.lower()]
-            if opt.format_name and opt.format_name != gewaehlt:
-                raise BefehlszeilenFehler(
-                    f"Es darf nur ein Format angegeben werden ('-{opt.format_name.upper()}' und '{arg}')."
-                )
-            opt.format_name = gewaehlt
+            _format_auswahl_setzen(opt, FORMAT_SCHALTER[arg.lower()], arg)
             i += 1
             continue
 
@@ -271,11 +291,15 @@ def argumente_parsen(roh_args: List[str]) -> Optionen:
             wert = arg.split("=", 1)[1].strip()
             if not wert:
                 raise BefehlszeilenFehler("Für '--format-speichern' fehlt der Formatname.")
-            norm = format_namen_normalisieren(wert)
-            if not norm:
-                erlaubt = ", ".join(p.flag for p in FORMAT_PROFILE.values())
-                raise BefehlszeilenFehler(f"Ungültiges Format '{wert}'. Erlaubt: {erlaubt}.")
-            opt.format_speichern = norm
+            opt.format_speichern = _benutzerformat_speichern_namen_pruefen(wert)
+            i += 1
+            continue
+
+        if arg.startswith("--standardformat-setzen="):
+            wert = arg.split("=", 1)[1].strip()
+            if not wert:
+                raise BefehlszeilenFehler("Für '--standardformat-setzen' fehlt der Formatname.")
+            standard_gesetzt_roh = wert
             i += 1
             continue
 
@@ -294,19 +318,37 @@ def argumente_parsen(roh_args: List[str]) -> Optionen:
             elif arg == "-o":
                 opt.ausgabe = wert
             elif arg == "--format-speichern":
-                norm = format_namen_normalisieren(wert)
-                if not norm:
-                    erlaubt = ", ".join(p.flag for p in FORMAT_PROFILE.values())
-                    raise BefehlszeilenFehler(f"Ungültiges Format '{wert}'. Erlaubt: {erlaubt}.")
-                opt.format_speichern = norm
+                opt.format_speichern = _benutzerformat_speichern_namen_pruefen(wert)
+            elif arg == "--standardformat-setzen":
+                standard_gesetzt_roh = wert
             i = naechster_idx
             continue
+
+        if arg.startswith("-") and not arg.startswith("--"):
+            benutzer_fmt = format_namen_normalisieren(arg)
+            if benutzer_fmt:
+                _format_auswahl_setzen(opt, benutzer_fmt, arg)
+                i += 1
+                continue
 
         if arg.startswith("-"):
             raise BefehlszeilenFehler(f"Unbekannte Option: {arg}")
 
         positions_tokens.append(arg)
         i += 1
+
+    if standard_gesetzt_roh is not None:
+        norm_std = format_namen_normalisieren(standard_gesetzt_roh)
+        if not norm_std and opt.format_speichern:
+            bereinigt_std = standard_gesetzt_roh.strip().lstrip("-").lower()
+            if bereinigt_std == opt.format_speichern:
+                norm_std = opt.format_speichern
+        if not norm_std:
+            erlaubt = ", ".join(p.flag for p in FORMAT_PROFILE.values())
+            raise BefehlszeilenFehler(
+                f"Unbekanntes Format '{standard_gesetzt_roh}'. Erlaubt: {erlaubt} oder ein gespeichertes Benutzerformat."
+            )
+        opt.standardformat_setzen = norm_std
 
     if len(positions_tokens) == 1:
         opt.eingabedatei = positions_tokens[0]
@@ -322,6 +364,41 @@ def argumente_parsen(roh_args: List[str]) -> Optionen:
     return opt
 
 
+def _format_speicherung_vorbereiten(opt: Optionen) -> tuple[str, str]:
+    """Stellt die effektiven Layout-Optionen zusammen und speichert das Benutzerformat."""
+    ziel_basis_name = opt.format_name or standard_format_laden()
+    basis_profil, basis_vorgaben, _ = format_konfiguration_aufloesen(ziel_basis_name)
+
+    zu_speichern: Dict[str, Any] = {
+        "basis_format": basis_profil.schluessel,
+        "schrift": opt.schrift if opt.schrift is not None else basis_vorgaben.get("schrift"),
+        "schriftgroesse": opt.groesse if opt.groesse is not None else basis_vorgaben.get("schriftgroesse"),
+        "raender": opt.raender if opt.raender is not None else basis_vorgaben.get("raender"),
+        "linksbuendig": opt.linksbuendig if opt.linksbuendig is not None else basis_vorgaben.get("linksbuendig"),
+        "silbentrennung": opt.silbentrennung if opt.silbentrennung is not None else basis_vorgaben.get("silbentrennung"),
+        "literatur_aus": bool(opt.literatur_aus) if opt.literatur_aus is not None else bool(basis_vorgaben.get("literatur_aus", False)),
+    }
+    gespeichert, eintrag = benutzer_format_speichern(opt.format_speichern or "", zu_speichern)
+
+    details: List[str] = [f"Basis: {basis_profil.flag}"]
+    if eintrag.get("schrift"):
+        details.append(f"Schrift: {eintrag['schrift']}")
+    if eintrag.get("schriftgroesse") is not None:
+        details.append(f"Größe: {float(eintrag['schriftgroesse']):g}pt")
+    if eintrag.get("raender"):
+        details.append(f"Ränder: -r{str(eintrag['raender']).upper()}")
+    if eintrag.get("linksbuendig") is True:
+        details.append("Flattersatz")
+    elif eintrag.get("linksbuendig") is False:
+        details.append("Blocksatz")
+    if eintrag.get("silbentrennung") is True:
+        details.append("Silbentrennung")
+    if eintrag.get("literatur_aus"):
+        details.append("ohne Literaturverzeichnis")
+
+    return gespeichert, ", ".join(details)
+
+
 def datei_umwandeln(
     eingabepfad: str,
     ausgabepfad: Optional[str] = None,
@@ -334,7 +411,7 @@ def datei_umwandeln(
     raender: Optional[str] = None,
     linksbuendig: Optional[bool] = None,
     silbentrennung: Optional[bool] = None,
-    literatur_aus: bool = False,
+    literatur_aus: Optional[bool] = None,
 ) -> bool:
     """Führt die vollständige Umwandlung einer Text- oder Markdown-Datei in ein PDF durch."""
     if not os.path.exists(eingabepfad):
@@ -371,12 +448,17 @@ def datei_umwandeln(
         erlaubt = ", ".join(p.flag for p in FORMAT_PROFILE.values())
         drucke_fehler(abs_eingabe, f"Unbekanntes Format '{effektives_format}'. Erlaubt: {erlaubt}.")
         return False
-    profil = format_profil_holen(norm_fmt)
+    profil, _, aufgeloester_name = format_konfiguration_aufloesen(norm_fmt)
+    anzeige_format = (
+        profil.anzeigename
+        if aufgeloester_name in FORMAT_PROFILE
+        else f"-{aufgeloester_name} ({profil.anzeigename})"
+    )
 
     try:
         typst_quelltext = dokument_typst_erzeugen(
             eingabepfad=abs_eingabe,
-            fmt=profil.schluessel,
+            fmt=aufgeloester_name,
             titel=titel,
             autor=autor,
             datum=datum,
@@ -399,7 +481,7 @@ def datei_umwandeln(
     drucke_erfolg(
         quelldatei=abs_eingabe,
         ausgabedatei=abs_ausgabe,
-        formatname=profil.anzeigename,
+        formatname=anzeige_format,
     )
     return True
 
@@ -431,11 +513,22 @@ def hauptprogramm(argv: Optional[List[str]] = None) -> int:
         return 0 if schriften_herunterladen() else 1
 
     if opt.format_speichern:
-        gespeichert = standard_format_speichern(opt.format_speichern)
-        profil = format_profil_holen(gespeichert)
-        drucke_hinweis(f"Standardformat gespeichert: {profil.flag} ({profil.beschreibung})")
-        if not opt.eingabedatei:
-            return 0
+        gespeichert, beschreibung = _format_speicherung_vorbereiten(opt)
+        drucke_hinweis(f"Format gespeichert: -{gespeichert} ({beschreibung})")
+        opt.format_name = gespeichert
+
+    if opt.standardformat_setzen:
+        gespeichert_std = standard_format_speichern(opt.standardformat_setzen)
+        profil, _, _ = format_konfiguration_aufloesen(gespeichert_std)
+        std_anzeige = (
+            f"{profil.flag} ({profil.beschreibung})"
+            if gespeichert_std in FORMAT_PROFILE
+            else f"-{gespeichert_std} (Basis: {profil.flag})"
+        )
+        drucke_hinweis(f"Standardformat gesetzt: {std_anzeige}")
+
+    if (opt.format_speichern or opt.standardformat_setzen) and not opt.eingabedatei:
+        return 0
 
     if not opt.eingabedatei:
         print(HILFE_TEXT)

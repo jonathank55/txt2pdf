@@ -4,8 +4,9 @@
 from dataclasses import dataclass
 import json
 import os
+import re
 import sys
-from typing import Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 # Ermittelt den echten Programmordner unabhängig von Symlinks und Arbeitsverzeichnis.
 PROGRAMM_ORDNER = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
@@ -268,58 +269,152 @@ BIBLIOGRAFIE_WOERTER_MUSTER = (
 )
 
 
-def format_namen_normalisieren(roh: Optional[str]) -> Optional[str]:
-    """Normalisiert einen Formatnamen oder ein Format-Flag (-BR, -ATK, -APA) auf den Schlüssel."""
-    if not roh:
-        return None
-    sauber = roh.strip().lstrip("-").lower()
-    return sauber if sauber in FORMAT_PROFILE else None
+RESERVIERTE_FORMAT_NAMEN = {
+    "br", "atk", "apa",
+    "br1", "br2", "br3", "atk1", "atk2", "atk3",
+    "bericht1", "bericht2", "bericht3", "artikel1", "artikel2", "artikel3",
+    "s", "g", "t", "a", "d", "o", "f", "b", "l", "h",
+    "rk", "rm", "rg", "rr",
+    "help", "schriftarten-anzeigen", "schriften-laden",
+    "format-speichern", "standardformat-setzen",
+}
 
 
-def format_profil_holen(format_name: Optional[str] = None) -> FormatProfil:
-    """Gibt das FormatProfil für einen Formatnamen oder das gespeicherte Standardformat zurück."""
-    schluessel = format_namen_normalisieren(format_name) if format_name else standard_format_laden()
-    if not schluessel or schluessel not in FORMAT_PROFILE:
-        raise ValueError(f"Unbekanntes Format: {format_name}")
-    return FORMAT_PROFILE[schluessel]
-
-
-def standard_format_laden() -> str:
-    """Lädt das gespeicherte Standardformat aus dem Konfigurationsordner."""
+def _einstellungen_lesen() -> Dict[str, Any]:
+    """Liest die JSON-Einstellungsdatei sicher ein."""
     if os.path.isfile(EINSTELLUNGEN_DATEI):
         try:
             with open(EINSTELLUNGEN_DATEI, "r", encoding="utf-8") as f:
                 daten = json.load(f)
             if isinstance(daten, dict):
-                gespeichert = format_namen_normalisieren(str(daten.get("standard_format") or ""))
-                if gespeichert:
-                    return gespeichert
+                return daten
         except Exception:
             pass
-    return STANDARD_FORMAT
+    return {}
 
 
-def standard_format_speichern(format_name: str) -> str:
-    """Speichert das Standardformat dauerhaft im Konfigurationsordner."""
-    schluessel = format_namen_normalisieren(format_name)
-    if not schluessel:
-        erlaubt = ", ".join(p.flag for p in FORMAT_PROFILE.values())
-        raise ValueError(f"Ungültiges Format '{format_name}'. Erlaubt: {erlaubt}.")
-
-    daten: Dict[str, object] = {}
-    if os.path.isfile(EINSTELLUNGEN_DATEI):
-        try:
-            with open(EINSTELLUNGEN_DATEI, "r", encoding="utf-8") as f:
-                alt = json.load(f)
-                if isinstance(alt, dict):
-                    daten = alt
-        except Exception:
-            pass
-
-    daten["standard_format"] = schluessel
+def _einstellungen_schreiben(daten: Dict[str, Any]) -> None:
+    """Schreibt die JSON-Einstellungsdatei atomar."""
     os.makedirs(os.path.dirname(EINSTELLUNGEN_DATEI), exist_ok=True)
     temp_datei = f"{EINSTELLUNGEN_DATEI}.tmp"
     with open(temp_datei, "w", encoding="utf-8") as f:
         json.dump(daten, f, ensure_ascii=False, indent=2)
     os.replace(temp_datei, EINSTELLUNGEN_DATEI)
+
+
+def benutzer_format_namen_pruefen(roh: str) -> str:
+    """Prüft und normiert den Namen eines benutzerdefinierten Formats."""
+    treffer = re.fullmatch(r"-?([A-Za-z0-9][A-Za-z0-9_-]{0,31})", (roh or "").strip())
+    if not treffer:
+        raise ValueError(
+            f"Ungültiger Formatname '{roh}'. Erlaubt sind Buchstaben, Ziffern, '-' und '_' (z. B. -meinprofil)."
+        )
+    schluessel = treffer.group(1).lower()
+    if schluessel in RESERVIERTE_FORMAT_NAMEN:
+        raise ValueError(
+            f"Der Formatname '-{schluessel}' ist reserviert. Bitte einen eigenen Namen wählen."
+        )
+    return schluessel
+
+
+def benutzer_formate_laden() -> Dict[str, Dict[str, Any]]:
+    """Lädt alle gespeicherten benutzerdefinierten Formate aus den Einstellungen."""
+    daten = _einstellungen_lesen()
+    roh_formate = daten.get("benutzer_formate")
+    if not isinstance(roh_formate, dict):
+        return {}
+    gueltig: Dict[str, Dict[str, Any]] = {}
+    for name, eintrag in roh_formate.items():
+        if not isinstance(name, str) or not isinstance(eintrag, dict):
+            continue
+        schluessel = name.strip().lstrip("-").lower()
+        basis = str(eintrag.get("basis_format") or "").strip().lower()
+        if schluessel and schluessel not in RESERVIERTE_FORMAT_NAMEN and basis in FORMAT_PROFILE:
+            gueltig[schluessel] = dict(eintrag)
+    return gueltig
+
+
+def benutzer_format_speichern(name: str, einstellungen: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
+    """Speichert ein benutzerdefiniertes Format dauerhaft in den Einstellungen."""
+    schluessel = benutzer_format_namen_pruefen(name)
+    basis = str(einstellungen.get("basis_format") or STANDARD_FORMAT).strip().lower()
+    if basis not in FORMAT_PROFILE:
+        raise ValueError(f"Ungültiges Basisformat '{basis}'.")
+
+    eintrag: Dict[str, Any] = {
+        "basis_format": basis,
+        "schrift": einstellungen.get("schrift"),
+        "schriftgroesse": einstellungen.get("schriftgroesse"),
+        "raender": einstellungen.get("raender"),
+        "linksbuendig": einstellungen.get("linksbuendig"),
+        "silbentrennung": einstellungen.get("silbentrennung"),
+        "literatur_aus": bool(einstellungen.get("literatur_aus", False)),
+    }
+
+    daten = _einstellungen_lesen()
+    benutzer_map = daten.get("benutzer_formate")
+    if not isinstance(benutzer_map, dict):
+        benutzer_map = {}
+    benutzer_map[schluessel] = eintrag
+    daten["benutzer_formate"] = benutzer_map
+    _einstellungen_schreiben(daten)
+    return schluessel, eintrag
+
+
+def format_namen_normalisieren(roh: Optional[str]) -> Optional[str]:
+    """Normalisiert einen Formatnamen oder ein Format-Flag (-BR, -ATK, -APA oder Benutzerformat)."""
+    if not roh:
+        return None
+    sauber_roh = roh.strip()
+    if not re.fullmatch(r"-?[A-Za-z0-9][A-Za-z0-9_-]{0,31}", sauber_roh):
+        return None
+    sauber = sauber_roh.lstrip("-").lower()
+    if sauber in FORMAT_PROFILE:
+        return sauber
+    if sauber in benutzer_formate_laden():
+        return sauber
+    return None
+
+
+def format_konfiguration_aufloesen(format_name: Optional[str] = None) -> Tuple[FormatProfil, Dict[str, Any], str]:
+    """Löst ein Format (eingebaut, benutzerdefiniert oder Standard) in (Basisprofil, Zusatzoptionen, Name) auf."""
+    schluessel = format_namen_normalisieren(format_name) if format_name else standard_format_laden()
+    if not schluessel:
+        raise ValueError(f"Unbekanntes Format: {format_name}")
+    if schluessel in FORMAT_PROFILE:
+        return FORMAT_PROFILE[schluessel], {}, schluessel
+    benutzer = benutzer_formate_laden()
+    if schluessel in benutzer:
+        eintrag = benutzer[schluessel]
+        basis = str(eintrag["basis_format"])
+        return FORMAT_PROFILE[basis], eintrag, schluessel
+    raise ValueError(f"Unbekanntes Format: {format_name}")
+
+
+def format_profil_holen(format_name: Optional[str] = None) -> FormatProfil:
+    """Gibt das Basis-FormatProfil für einen Formatnamen oder das gespeicherte Standardformat zurück."""
+    profil, _, _ = format_konfiguration_aufloesen(format_name)
+    return profil
+
+
+def standard_format_laden() -> str:
+    """Lädt das gespeicherte Standardformat aus dem Konfigurationsordner."""
+    daten = _einstellungen_lesen()
+    roh = str(daten.get("standard_format") or "").strip().lstrip("-").lower()
+    if roh in FORMAT_PROFILE or roh in benutzer_formate_laden():
+        return roh
+    return STANDARD_FORMAT
+
+
+def standard_format_speichern(format_name: str) -> str:
+    """Speichert das Standardformat (eingebaut oder benutzerdefiniert) dauerhaft."""
+    schluessel = format_namen_normalisieren(format_name)
+    if not schluessel:
+        erlaubt = ", ".join(p.flag for p in FORMAT_PROFILE.values())
+        raise ValueError(
+            f"Unbekanntes Format '{format_name}'. Erlaubt: {erlaubt} oder ein gespeichertes Benutzerformat."
+        )
+    daten = _einstellungen_lesen()
+    daten["standard_format"] = schluessel
+    _einstellungen_schreiben(daten)
     return schluessel
