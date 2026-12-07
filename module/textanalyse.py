@@ -545,7 +545,7 @@ def sprache_aus_dateiname(dateiname: Optional[str]) -> Optional[str]:
     if not dateiname:
         return None
     name = os.path.basename(dateiname.strip())
-    # Übliche Dateiendungen (z. B. .txt, .rtf, .md) vor der Anhangssuche entfernen
+    # Übliche Dateiendungen (z. B. .txt, .md) vor der Anhangssuche entfernen
     if re.search(r"\.[A-Za-z][A-Za-z0-9]{0,5}$", name):
         name = os.path.splitext(name)[0]
     _, anhaenge = _sprach_und_versions_anhaenge_abspalten(name)

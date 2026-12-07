@@ -1,17 +1,20 @@
 # -*- coding: utf-8 -*-
-"""Befehlszeilen-Schnittstelle, schlichtes Hilfemenü und Steuerungsablauf."""
+"""Befehlszeilen-Schnittstelle, Hilfemenü und Steuerungsablauf."""
 
-import argparse
+from dataclasses import dataclass
 import os
 import sys
-from typing import List, Optional
+from typing import Dict, List, Optional
 
-from .ausgabe import drucke_erfolg, drucke_fehler
-from .dokument_bauer import apa_typst_erzeugen, standard_typst_erzeugen
+from .ausgabe import drucke_erfolg, drucke_fehler, drucke_hinweis
+from .dokument_bauer import dokument_typst_erzeugen
 from .konfiguration import (
-    FORMAT_ALIASE,
-    STANDARD_FORMAT,
+    FORMAT_PROFILE,
     TEXT_ENDUNGEN,
+    format_namen_normalisieren,
+    format_profil_holen,
+    standard_format_laden,
+    standard_format_speichern,
 )
 from .schriftarten import (
     ist_bekannte_mehrwort_schrift,
@@ -19,134 +22,302 @@ from .schriftarten import (
     schriften_herunterladen,
     schriften_sicherstellen,
 )
-from .typst_ausfuehrung import typst_kompilieren, vorschau_oeffnen
+from .typst_ausfuehrung import typst_kompilieren
 
 
-HILFE_TEXT = """Verwendung: txt2pdf [OPTIONEN] DATEI
+HILFE_TEXT = """Verwendung: txt2pdf <OPTIONEN> <DATEI>
 
-Wandelt Text-, Markdown- und RTF-Dateien (.txt, .md, .rtf, .rtfd) über Typst in PDFs um.
+Wandelt Text- und Markdown-Dateien
+über Typst in schöne PDFs um.
 
-Formate (-f):
-  br2     2 Spalten, PT Serif, 12pt, Berichtsformat (Standard)
-  br3     2 Spalten, Liberation Serif, 10pt, Flattersatz, keine Silbentrennung
-  atk2    3 Spalten, Faustina, 9pt, ohne Titellinie
-  atk1    3 Spalten, EB Garamond, 10pt, mit Titellinie
-  atk3    2 Spalten, Literata, 10pt, große Ränder
-  br1     1 Spalte, Bitter, 10pt, Berichtsformat
-  apa     US-Letter, Tinos, 12pt, APA-7-Aufsatzformat
+Formate:
+  -BR    Zweispaltiger Bericht
+  -ATK   Dreispaltiger Artikel
+  -APA   APA-Bericht
 
-Wichtigste Optionen:
-  -f, --format FORMAT     Layoutformat wählen (Standard: br2)
-  -z, --schrift NAME      Schriftart wählen (Übersicht mit --schriftarten)
-  -s, --groesse PT        Textgröße von 6pt bis 12pt (nicht bei apa)
-  -r, --raender WERT      Ränder: k (klein), m (mittel), g (groß), r (riesig) oder Maß
-  -o, --ausgabe PFAD      Ausgabedatei (.pdf) festlegen
-  --flattersatz           Linksbündigen Flattersatz erzwingen
-  --blocksatz             Blocksatz erzwingen
-  --keine-silbentrennung  Silbentrennung ausschalten
-  --silbentrennung        Silbentrennung einschalten
+Schriftart und Textgröße:
+  -s <SCHRIFTART>
+  -g {6-12}
 
 Dokumentdaten & Extras:
-  -t, --titel TEXT        Titel überschreiben
-  -a, --autor TEXT        Autor überschreiben
-  -d, --datum TEXT        Datum setzen
-  -i, --bild PFAD         Abbildung anhängen (oder Bildpfad direkt im Text nutzen)
-  -l, --literatur-aus     Automatisches Literaturverzeichnis ausschalten
-  -L, --sprache CODE      Übersetzung via DeepL (z. B. en, de, es)
-  --vorschau              Erzeugtes PDF nach dem Erstellen öffnen
+  -t <TITEL>
+  -a <AUTOR>
+  -d <DATUM>
+  -o <AUSGABEPFAD>
+  --schriftarten-anzeigen
+  --schriften-laden
+  --format-speichern <-NAME>
 
-Schriftarten & Hilfe:
-  --schriftarten          Alle verfügbaren Schriftarten anzeigen
-  --schriften-laden       Fehlende Schriftarten in 'Schriftarten/' nachladen
-  -h, --help              Diese Hilfe anzeigen"""
+Sonstige Anpassungen:
+  -F    Flattersatz erzwingen
+  -B    Blocksatz erzwingen
+  -S    Silbentrennung erzwingen
+  -L    Literaturverzeichnis ausschalten
+  -rK   Kleine Ränder
+  -rM   Mittlere Ränder
+  -rG   Große Ränder
+  -rR   Riesige Ränder
+
+Voraussetzungen des Eingabeformats:
+  Nur .txt oder .md (UTF-8). Kopfdaten optional am
+  Anfang oder im Dateinamen. Überschriften mit # oder
+  als einzelner kurzer Satz. Bilder als Pfad in eigener
+  Zeile (Text danach als Bildunterschrift). URLs, DOIs,
+  ISBNs und Quellen-Abschnitte werden zu APA-7-Nachweisen."""
 
 
-_WERT_OPTIONEN = {
-    "-f", "--format",
-    "-z", "--schrift",
-    "-s", "--groesse",
-    "-r", "--raender",
-    "-i", "--bild",
-    "-a", "--autor",
-    "-t", "--titel",
-    "-d", "--datum",
-    "-L", "--sprache",
-    "-o", "--ausgabe",
+FORMAT_SCHALTER: Dict[str, str] = {
+    "-br": "br",
+    "-atk": "atk",
+    "-apa": "apa",
 }
 
-_KURZE_WERT_OPTIONEN = {"-f", "--format", "-s", "--groesse", "-r", "--raender", "-L", "--sprache"}
-
-_SCHALTER_OPTIONEN = {
-    "-h", "--help",
-    "-l", "--literatur-aus",
-    "--flattersatz", "--links", "--left",
-    "--blocksatz", "--justify",
-    "--silbentrennung", "--keine-silbentrennung", "--ohne-silbentrennung",
-    "--vorschau",
-    "--schriftarten", "--fonts",
-    "--schriften-laden", "--install-fonts",
+RAND_SCHALTER: Dict[str, str] = {
+    "-rK": "k",
+    "-rM": "m",
+    "-rG": "g",
+    "-rR": "r",
 }
 
+EINZEL_SCHALTER = {
+    "-h",
+    "--help",
+    "-F",
+    "-B",
+    "-S",
+    "-L",
+    "--schriftarten-anzeigen",
+    "--schriften-laden",
+}
 
-def argumente_normalisieren(roh_argumente: List[str]) -> List[str]:
-    """Löst mehrwortige unquotierte Werte (z. B. -z Open Sans oder Dateipfade mit Leerzeichen) sicher auf."""
-    optionen_und_werte: List[str] = []
+WERT_OPTIONEN = {
+    "-s",
+    "-g",
+    "-t",
+    "-a",
+    "-d",
+    "-o",
+    "--format-speichern",
+}
+
+EINZELWERT_OPTIONEN = {"-g", "--format-speichern"}
+
+
+class BefehlszeilenFehler(Exception):
+    """Wird bei ungültigen Optionen oder widersprüchlichen Argumenten ausgelöst."""
+
+
+@dataclass
+class Optionen:
+    """Strukturierte Darstellung aller ausgewerteten Befehlszeilen-Optionen."""
+
+    hilfe: bool = False
+    format_name: Optional[str] = None
+    schrift: Optional[str] = None
+    groesse: Optional[float] = None
+    titel: Optional[str] = None
+    autor: Optional[str] = None
+    datum: Optional[str] = None
+    ausgabe: Optional[str] = None
+    schriftarten_anzeigen: bool = False
+    schriften_laden: bool = False
+    format_speichern: Optional[str] = None
+    linksbuendig: Optional[bool] = None
+    silbentrennung: Optional[bool] = None
+    literatur_aus: bool = False
+    raender: Optional[str] = None
+    eingabedatei: Optional[str] = None
+
+
+def _ist_bekanntes_schalter_token(token: str) -> bool:
+    return (
+        token.lower() in FORMAT_SCHALTER
+        or token in RAND_SCHALTER
+        or token in EINZEL_SCHALTER
+        or token in WERT_OPTIONEN
+        or token.startswith("--format-speichern=")
+    )
+
+
+def schriftgroesse_pruefen(wert: str) -> float:
+    """Prüft, ob die Textgröße im erlaubten Bereich von 6 bis 12 pt liegt."""
+    sauber = wert.strip().lower().replace(",", ".")
+    if sauber.endswith("pt"):
+        sauber = sauber[:-2].strip()
+    try:
+        groesse = float(sauber)
+    except ValueError as err:
+        raise BefehlszeilenFehler(
+            f"Ungültige Textgröße '{wert}'. Erlaubt sind Werte zwischen 6 und 12."
+        ) from err
+    if not (6.0 <= groesse <= 12.0):
+        raise BefehlszeilenFehler(
+            f"Textgröße '{wert}' liegt außerhalb des erlaubten Bereichs (6 bis 12)."
+        )
+    return groesse
+
+
+def _wert_tokens_lesen(
+    option: str,
+    roh_args: List[str],
+    start_idx: int,
+) -> tuple[str, int]:
+    """Liest den Wert einer Option (einzelnes Token oder unquotierte Wortfolge)."""
+    if start_idx >= len(roh_args):
+        raise BefehlszeilenFehler(f"Für Option '{option}' fehlt ein Wert.")
+
+    if option in EINZELWERT_OPTIONEN:
+        return roh_args[start_idx], start_idx + 1
+
+    teile: List[str] = []
+    idx = start_idx
+    while idx < len(roh_args):
+        token = roh_args[idx]
+        if _ist_bekanntes_schalter_token(token):
+            break
+        if token.startswith("--") or (token.startswith("-") and len(token) >= 2 and token[1].isalpha()):
+            break
+        if teile and (os.path.exists(token) or token.lower().endswith(TEXT_ENDUNGEN)):
+            break
+        if teile:
+            rest = " ".join(roh_args[idx:])
+            if os.path.exists(rest) and rest.lower().endswith(TEXT_ENDUNGEN):
+                break
+        teile.append(token)
+        idx += 1
+        if option == "-s":
+            zusammen = " ".join(teile)
+            if ist_bekannte_mehrwort_schrift(zusammen):
+                if idx < len(roh_args) and ist_bekannte_mehrwort_schrift(f"{zusammen} {roh_args[idx]}"):
+                    continue
+                break
+
+    if not teile:
+        raise BefehlszeilenFehler(f"Für Option '{option}' fehlt ein Wert.")
+    return " ".join(teile), idx
+
+
+def argumente_parsen(roh_args: List[str]) -> Optionen:
+    """Parst und validiert alle erlaubten Befehlszeilen-Optionen deterministisch."""
+    opt = Optionen()
     positions_tokens: List[str] = []
-
     i = 0
-    while i < len(roh_argumente):
-        arg = roh_argumente[i]
 
-        # --option=wert in ["--option", "wert"] aufteilen
-        if arg.startswith("--") and "=" in arg:
-            opt, wert = arg.split("=", 1)
-            if opt in _WERT_OPTIONEN:
-                optionen_und_werte.extend([opt, wert])
-                i += 1
-                continue
+    while i < len(roh_args):
+        arg = roh_args[i]
 
-        if arg in _SCHALTER_OPTIONEN:
-            optionen_und_werte.append(arg)
+        if arg in ("-h", "--help"):
+            opt.hilfe = True
             i += 1
             continue
 
-        if arg in _WERT_OPTIONEN:
-            optionen_und_werte.append(arg)
-            wert_tokens: List[str] = []
+        if arg.lower() in FORMAT_SCHALTER:
+            gewaehlt = FORMAT_SCHALTER[arg.lower()]
+            if opt.format_name and opt.format_name != gewaehlt:
+                raise BefehlszeilenFehler(
+                    f"Es darf nur ein Format angegeben werden ('-{opt.format_name.upper()}' und '{arg}')."
+                )
+            opt.format_name = gewaehlt
             i += 1
-            while i < len(roh_argumente):
-                naechstes = roh_argumente[i]
-                if naechstes in _WERT_OPTIONEN or naechstes in _SCHALTER_OPTIONEN:
-                    break
-                if wert_tokens and (os.path.exists(naechstes) or naechstes.lower().endswith(TEXT_ENDUNGEN)):
-                    break
-                if wert_tokens:
-                    rest = " ".join(roh_argumente[i:])
-                    if os.path.exists(rest) and rest.lower().endswith(TEXT_ENDUNGEN):
-                        break
-                wert_tokens.append(naechstes)
-                i += 1
-                if arg in _KURZE_WERT_OPTIONEN:
-                    break
-                if arg in ("-z", "--schrift"):
-                    zusammen = " ".join(wert_tokens)
-                    if ist_bekannte_mehrwort_schrift(zusammen):
-                        # Prüfe vorab, ob das nächste Wort noch zur Schriftart gehört (z. B. "Libre Caslon Text")
-                        if i < len(roh_argumente) and ist_bekannte_mehrwort_schrift(f"{zusammen} {roh_argumente[i]}"):
-                            continue
-                        break
-            if wert_tokens:
-                optionen_und_werte.append(" ".join(wert_tokens))
             continue
+
+        if arg in RAND_SCHALTER:
+            rand_schluessel = RAND_SCHALTER[arg]
+            if opt.raender and opt.raender != rand_schluessel:
+                raise BefehlszeilenFehler(
+                    f"Es darf nur eine Randvorgabe angegeben werden ('-r{opt.raender.upper()}' und '{arg}')."
+                )
+            opt.raender = rand_schluessel
+            i += 1
+            continue
+
+        if arg == "-F":
+            if opt.linksbuendig is False:
+                raise BefehlszeilenFehler("Flattersatz (-F) und Blocksatz (-B) schließen sich aus.")
+            opt.linksbuendig = True
+            i += 1
+            continue
+
+        if arg == "-B":
+            if opt.linksbuendig is True:
+                raise BefehlszeilenFehler("Flattersatz (-F) und Blocksatz (-B) schließen sich aus.")
+            opt.linksbuendig = False
+            i += 1
+            continue
+
+        if arg == "-S":
+            opt.silbentrennung = True
+            i += 1
+            continue
+
+        if arg == "-L":
+            opt.literatur_aus = True
+            i += 1
+            continue
+
+        if arg == "--schriftarten-anzeigen":
+            opt.schriftarten_anzeigen = True
+            i += 1
+            continue
+
+        if arg == "--schriften-laden":
+            opt.schriften_laden = True
+            i += 1
+            continue
+
+        if arg.startswith("--format-speichern="):
+            wert = arg.split("=", 1)[1].strip()
+            if not wert:
+                raise BefehlszeilenFehler("Für '--format-speichern' fehlt der Formatname.")
+            norm = format_namen_normalisieren(wert)
+            if not norm:
+                erlaubt = ", ".join(p.flag for p in FORMAT_PROFILE.values())
+                raise BefehlszeilenFehler(f"Ungültiges Format '{wert}'. Erlaubt: {erlaubt}.")
+            opt.format_speichern = norm
+            i += 1
+            continue
+
+        if arg in WERT_OPTIONEN:
+            wert, naechster_idx = _wert_tokens_lesen(arg, roh_args, i + 1)
+            if arg == "-s":
+                opt.schrift = wert
+            elif arg == "-g":
+                opt.groesse = schriftgroesse_pruefen(wert)
+            elif arg == "-t":
+                opt.titel = wert
+            elif arg == "-a":
+                opt.autor = wert
+            elif arg == "-d":
+                opt.datum = wert
+            elif arg == "-o":
+                opt.ausgabe = wert
+            elif arg == "--format-speichern":
+                norm = format_namen_normalisieren(wert)
+                if not norm:
+                    erlaubt = ", ".join(p.flag for p in FORMAT_PROFILE.values())
+                    raise BefehlszeilenFehler(f"Ungültiges Format '{wert}'. Erlaubt: {erlaubt}.")
+                opt.format_speichern = norm
+            i = naechster_idx
+            continue
+
+        if arg.startswith("-"):
+            raise BefehlszeilenFehler(f"Unbekannte Option: {arg}")
 
         positions_tokens.append(arg)
         i += 1
 
-    if len(positions_tokens) > 1:
-        zusammen_pfad = " ".join(positions_tokens)
-        positions_tokens = [zusammen_pfad]
+    if len(positions_tokens) == 1:
+        opt.eingabedatei = positions_tokens[0]
+    elif len(positions_tokens) > 1:
+        kandidat = " ".join(positions_tokens)
+        if os.path.exists(kandidat) or not any(
+            t.lower().endswith(TEXT_ENDUNGEN) for t in positions_tokens[:-1]
+        ):
+            opt.eingabedatei = kandidat
+        else:
+            raise BefehlszeilenFehler("Es darf genau eine Eingabedatei angegeben werden.")
 
-    return optionen_und_werte + positions_tokens
+    return opt
 
 
 def datei_umwandeln(
@@ -155,25 +326,36 @@ def datei_umwandeln(
     titel: Optional[str] = None,
     autor: Optional[str] = None,
     datum: Optional[str] = None,
-    schriftgroesse: Optional[str] = None,
+    schriftgroesse: Optional[float] = None,
     schrift: Optional[str] = None,
-    bilder: Optional[List[str]] = None,
-    format_vorgabe: str = STANDARD_FORMAT,
-    zielsprache: Optional[str] = None,
+    format_vorgabe: Optional[str] = None,
     raender: Optional[str] = None,
     linksbuendig: Optional[bool] = None,
     silbentrennung: Optional[bool] = None,
     literatur_aus: bool = False,
-    vorschau: bool = False,
 ) -> bool:
-    """Führt die komplette Umwandlung einer Text-/RTF-Datei in ein PDF durch."""
+    """Führt die vollständige Umwandlung einer Text- oder Markdown-Datei in ein PDF durch."""
     if not os.path.exists(eingabepfad):
         drucke_fehler(eingabepfad, "Die Quelldatei wurde nicht gefunden.")
         return False
 
+    abs_eingabe = os.path.abspath(eingabepfad)
+    if os.path.isdir(abs_eingabe):
+        drucke_fehler(
+            abs_eingabe,
+            "Verzeichnisse werden nicht unterstützt. Erlaubt sind nur .txt- und .md-Dateien.",
+        )
+        return False
+
+    if not abs_eingabe.lower().endswith(TEXT_ENDUNGEN):
+        drucke_fehler(
+            abs_eingabe,
+            "Nicht unterstütztes Dateiformat. Erlaubt sind ausschließlich .txt- und .md-Dateien.",
+        )
+        return False
+
     schriften_sicherstellen(still=False)
 
-    abs_eingabe = os.path.abspath(eingabepfad)
     basisname = os.path.splitext(os.path.basename(abs_eingabe))[0]
     abs_ausgabe = (
         os.path.join(os.path.dirname(abs_eingabe), f"{basisname}.pdf")
@@ -181,40 +363,28 @@ def datei_umwandeln(
         else os.path.abspath(ausgabepfad)
     )
 
-    fmt_roh = (format_vorgabe or STANDARD_FORMAT).lower().strip()
-    if fmt_roh not in FORMAT_ALIASE:
-        drucke_fehler(abs_eingabe, f"Unbekanntes Format '{format_vorgabe}'. Erlaubt: br3, atk2, atk1, atk3, br2, br1, apa.")
+    effektives_format = format_vorgabe or standard_format_laden()
+    norm_fmt = format_namen_normalisieren(effektives_format)
+    if not norm_fmt:
+        erlaubt = ", ".join(p.flag for p in FORMAT_PROFILE.values())
+        drucke_fehler(abs_eingabe, f"Unbekanntes Format '{effektives_format}'. Erlaubt: {erlaubt}.")
         return False
-    fmt = FORMAT_ALIASE[fmt_roh]
+    profil = format_profil_holen(norm_fmt)
 
     try:
-        if fmt == "apa":
-            typst_quelltext = apa_typst_erzeugen(
-                eingabepfad=abs_eingabe,
-                titel=titel,
-                autor=autor,
-                datum=datum,
-                bilder=bilder,
-                schrift_arg=schrift,
-                zielsprache=zielsprache,
-                literatur_aus=literatur_aus,
-            )
-        else:
-            typst_quelltext = standard_typst_erzeugen(
-                eingabepfad=abs_eingabe,
-                fmt=fmt,
-                titel=titel,
-                autor=autor,
-                datum=datum,
-                schriftgroesse=schriftgroesse,
-                bilder=bilder,
-                schrift_arg=schrift,
-                zielsprache=zielsprache,
-                raender=raender,
-                linksbuendig=linksbuendig,
-                silbentrennung=silbentrennung,
-                literatur_aus=literatur_aus,
-            )
+        typst_quelltext = dokument_typst_erzeugen(
+            eingabepfad=abs_eingabe,
+            fmt=profil.schluessel,
+            titel=titel,
+            autor=autor,
+            datum=datum,
+            schriftgroesse=schriftgroesse,
+            schrift_arg=schrift,
+            raender=raender,
+            linksbuendig=linksbuendig,
+            silbentrennung=silbentrennung,
+            literatur_aus=literatur_aus,
+        )
     except Exception as fehler:
         drucke_fehler(abs_eingabe, "Fehler beim Verarbeiten der Quelldatei.", str(fehler))
         return False
@@ -227,80 +397,60 @@ def datei_umwandeln(
     drucke_erfolg(
         quelldatei=abs_eingabe,
         ausgabedatei=abs_ausgabe,
-        formatname=fmt,
-        zielsprache=zielsprache,
+        formatname=profil.anzeigename,
     )
-    if vorschau:
-        vorschau_oeffnen(abs_ausgabe)
     return True
-
-
-def _parser_erstellen() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="txt2pdf", add_help=False)
-    parser.add_argument("-h", "--help", action="store_true", dest="hilfe")
-    parser.add_argument("-f", "--format", dest="format_vorgabe", default=STANDARD_FORMAT)
-    parser.add_argument("-z", "--schrift", dest="schrift", default=None)
-    parser.add_argument("-s", "--groesse", dest="groesse", default=None)
-    parser.add_argument("-r", "--raender", dest="raender", default=None)
-    parser.add_argument("-i", "--bild", dest="bilder", action="append", default=[])
-    parser.add_argument("-a", "--autor", dest="autor", default=None)
-    parser.add_argument("-t", "--titel", dest="titel", default=None)
-    parser.add_argument("-d", "--datum", dest="datum", default=None)
-    parser.add_argument("-L", "--sprache", dest="zielsprache", default=None)
-    parser.add_argument("-l", "--literatur-aus", dest="literatur_aus", action="store_true", default=False)
-    parser.add_argument("-o", "--ausgabe", dest="ausgabe", default=None)
-    parser.add_argument("--flattersatz", "--links", "--left", dest="linksbuendig", action="store_true", default=None)
-    parser.add_argument("--blocksatz", "--justify", dest="linksbuendig", action="store_false")
-    parser.add_argument("--silbentrennung", dest="silbentrennung", action="store_true", default=None)
-    parser.add_argument("--keine-silbentrennung", "--ohne-silbentrennung", dest="silbentrennung", action="store_false")
-    parser.add_argument("--vorschau", dest="vorschau", action="store_true", default=False)
-    parser.add_argument("--schriftarten", "--fonts", dest="schriftarten_zeigen", action="store_true", default=False)
-    parser.add_argument("--schriften-laden", "--install-fonts", dest="schriften_laden", action="store_true", default=False)
-    parser.add_argument("eingabedatei", nargs="?", default=None)
-    return parser
 
 
 def hauptprogramm(argv: Optional[List[str]] = None) -> int:
     """Einstiegspunkt der Befehlszeile."""
     roh_args = sys.argv[1:] if argv is None else argv
-    parser = _parser_erstellen()
+
+    if not roh_args:
+        print(HILFE_TEXT)
+        return 1
 
     try:
-        args = parser.parse_args(argumente_normalisieren(roh_args))
-    except SystemExit:
+        opt = argumente_parsen(roh_args)
+    except BefehlszeilenFehler as fehler:
+        print(f"Fehler: {fehler}\n", file=sys.stderr)
         print(HILFE_TEXT, file=sys.stderr)
         return 2
 
-    if args.hilfe:
+    if opt.hilfe:
         print(HILFE_TEXT)
         return 0
 
-    if args.schriftarten_zeigen:
+    if opt.schriftarten_anzeigen:
         print(schriftarten_uebersicht())
         return 0
 
-    if args.schriften_laden:
+    if opt.schriften_laden:
         return 0 if schriften_herunterladen() else 1
 
-    if not args.eingabedatei:
+    if opt.format_speichern:
+        gespeichert = standard_format_speichern(opt.format_speichern)
+        profil = format_profil_holen(gespeichert)
+        drucke_hinweis(f"Standardformat gespeichert: {profil.flag} ({profil.beschreibung})")
+        if not opt.eingabedatei:
+            return 0
+
+    if not opt.eingabedatei:
         print(HILFE_TEXT)
         return 1
 
     erfolg = datei_umwandeln(
-        eingabepfad=args.eingabedatei,
-        ausgabepfad=args.ausgabe,
-        titel=args.titel,
-        autor=args.autor,
-        datum=args.datum,
-        schriftgroesse=args.groesse,
-        schrift=args.schrift,
-        bilder=args.bilder,
-        format_vorgabe=args.format_vorgabe,
-        zielsprache=args.zielsprache,
-        raender=args.raender,
-        linksbuendig=args.linksbuendig,
-        silbentrennung=args.silbentrennung,
-        literatur_aus=args.literatur_aus,
-        vorschau=args.vorschau,
+        eingabepfad=opt.eingabedatei,
+        ausgabepfad=opt.ausgabe,
+        titel=opt.titel,
+        autor=opt.autor,
+        datum=opt.datum,
+        schriftgroesse=opt.groesse,
+        schrift=opt.schrift,
+        format_vorgabe=opt.format_name,
+        raender=opt.raender,
+        linksbuendig=opt.linksbuendig,
+        silbentrennung=opt.silbentrennung,
+        literatur_aus=opt.literatur_aus,
     )
     return 0 if erfolg else 1

@@ -28,12 +28,7 @@ def trennlinie(zeichen: str = "─", standardbreite: int = 72) -> str:
         return zeichen * standardbreite
 
 
-def drucke_erfolg(
-    quelldatei: str,
-    ausgabedatei: str,
-    formatname: str,
-    zielsprache: str = None,
-) -> None:
+def drucke_erfolg(quelldatei: str, ausgabedatei: str, formatname: str) -> None:
     """Gibt eine knappe, sachliche Erfolgsmeldung auf stdout aus."""
     linie = _stil(trennlinie(), "\033[0;34m", sys.stdout)
     titel = _stil("txt2pdf", "\033[1m", sys.stdout)
@@ -43,8 +38,6 @@ def drucke_erfolg(
     print(f"Quelle:   {quelldatei}")
     print(f"Ausgabe:  {ausgabedatei}")
     print(f"Format:   {formatname}")
-    if zielsprache:
-        print(f"Sprache:  {zielsprache}")
     print(f"Status:   {status}")
     print(f"{linie}\n")
 

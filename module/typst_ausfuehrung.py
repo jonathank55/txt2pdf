@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Suche nach Typst, sichere PDF-Kompilierung und plattformübergreifende Vorschau."""
+"""Suche nach Typst und sichere PDF-Kompilierung."""
 
 import os
 import shutil
@@ -87,27 +87,9 @@ def typst_kompilieren(typst_quelltext: str, ausgabe_pdf: str) -> Optional[str]:
 
     if ergebnis.returncode == 0 and os.path.exists(abs_ausgabe) and os.path.getsize(abs_ausgabe) > 0:
         if ergebnis.stderr.strip():
-            # Mögliche verbleibende Hinweise von Typst transparent durchreichen
             for zeile in ergebnis.stderr.strip().splitlines():
                 if zeile.strip().startswith("warning:"):
                     drucke_warnung(zeile.strip())
         return None
 
     return ergebnis.stderr.strip() or f"Typst beendet mit Rückgabecode {ergebnis.returncode}."
-
-
-def vorschau_oeffnen(pdf_pfad: str) -> None:
-    """Öffnet die erzeugte PDF-Datei im Standardbetrachter des Betriebssystems."""
-    try:
-        if sys.platform == "win32":
-            os.startfile(pdf_pfad)  # type: ignore[attr-defined]
-        elif sys.platform == "darwin":
-            subprocess.Popen(["open", pdf_pfad], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        else:
-            oeffner = shutil.which("xdg-open")
-            if oeffner:
-                subprocess.Popen([oeffner, pdf_pfad], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            else:
-                drucke_warnung("Vorschau konnte nicht geöffnet werden ('xdg-open' fehlt).")
-    except Exception as fehler:
-        drucke_warnung(f"Vorschau konnte nicht geöffnet werden: {fehler}")

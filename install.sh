@@ -70,12 +70,7 @@ ln -sf "$ZIEL_ORDNER/txt2pdf" "$ZIEL_BIN"
 echo -e "${BLAU}==>${OHNE} Prüfe benötigte Schriftarten in $ZIEL_ORDNER/Schriftarten..."
 python3 "$ZIEL_ORDNER/txt2pdf" --schriften-laden
 
-# 6. Optionale DeepL-Bibliothek für Übersetzungen prüfen
-if ! python3 -c "import deepl" &>/dev/null; then
-    echo -e "${BLAU}==>${OHNE} Optional: Für Übersetzungen via -L/--sprache bitte 'pip install deepl' installieren."
-fi
-
-# 7. PATH-Hinweis falls ~/.local/bin fehlt
+# 6. PATH-Hinweis falls ~/.local/bin fehlt
 if [[ ":$PATH:" != *":$BIN_ORDNER:"* ]]; then
     echo -e "${BLAU}Hinweis:${OHNE} $BIN_ORDNER ist aktuell nicht im PATH. Bitte z. B. in ~/.bashrc oder ~/.zshrc ergänzen:"
     echo "  export PATH=\"$BIN_ORDNER:\$PATH\""

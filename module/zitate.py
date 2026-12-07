@@ -17,11 +17,11 @@ from .konfiguration import (
     STANDARD_FORMAT,
     TYPST_BLOCKSATZ_LIMITS,
     ZITATE_CACHE_DATEI,
+    format_profil_holen,
 )
 from .markdown_typst import (
     typst_maskieren,
     typst_zeichenkette_maskieren,
-    ueberschrift_typst_erzeugen,
     url_bereinigen,
 )
 from .textanalyse import isbn_bereinigen, isbns_extrahieren
@@ -1082,7 +1082,6 @@ def literaturverzeichnis_typst(
     zeilenabstand: str = "0.55em",
     koerper_einzug_nutzen: bool = False,
     einzug_str: str = "3.8mm",
-    trennlinie_anzeigen: bool = True,
     titel_schrift: Optional[str] = None,
     fmt: str = STANDARD_FORMAT,
     blocksatz: bool = True,
@@ -1164,27 +1163,16 @@ def literaturverzeichnis_typst(
             eintraege_typst.append(f"#block(width: 100%, inset: (bottom: 3.5mm))[\n  {c['formatted']}\n]")
         par_haengend = haengender_einzug
 
+    profil = format_profil_holen(fmt)
     koerper = "\n".join(eintraege_typst)
     bib_schrift_arg = titel_schrift if titel_schrift else "none"
     h_esc = typst_maskieren(bib_titel)
-
-    if fmt in ("atk1", "atk2", "atk3"):
-        trenner = '#v(1.0em)\n#line(length: 100%, stroke: 0.3pt + rgb("#000000"))\n' if trennlinie_anzeigen else ""
-        kopf = (
-            f"{trenner}#render_section_heading([{h_esc}], align_center: true, "
-            f"font_attr: {bib_schrift_arg}, font_size: {titelgroesse}, above_gap: 2.8em, below_gap: 2.8em)"
-        )
-    elif fmt in ("br1", "br2", "br3"):
-        kopf = (
-            f"#v(1.0em)\n#render_section_heading([{h_esc}], align_center: false, "
-            f"font_attr: {bib_schrift_arg}, font_size: {titelgroesse}, above_gap: 2.0em, below_gap: 1.0em)"
-        )
-    else:
-        trenner = '#v(1.0em)\n#line(length: 100%, stroke: 0.3pt + rgb("#000000"))\n#v(0.6em)\n' if trennlinie_anzeigen else "#v(1.0em)\n"
-        kopf = (
-            f"{trenner}#render_section_heading([{h_esc}], align_center: true, "
-            f"font_attr: {bib_schrift_arg}, font_size: {titelgroesse}, above_gap: 1.2em, below_gap: 1.2em)"
-        )
+    zentriert = "true" if profil.bib_zentriert else "false"
+    kopf = (
+        f"{profil.bib_vorabstand}#render_section_heading([{h_esc}], align_center: {zentriert}, "
+        f"font_attr: {bib_schrift_arg}, font_size: {titelgroesse}, "
+        f"above_gap: {profil.bib_abstand_oben}, below_gap: {profil.bib_abstand_unten})"
+    )
 
     trennung_direktive = "true" if silbentrennung else "false"
     blocksatz_direktive = "true" if blocksatz else "false"

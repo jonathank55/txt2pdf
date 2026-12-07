@@ -12,7 +12,7 @@ import urllib.parse
 import urllib.request
 
 from .ausgabe import drucke_hinweis, drucke_warnung
-from .konfiguration import SCHRIFTARTEN_ORDNER, STANDARD_FORMAT
+from .konfiguration import FORMAT_PROFILE, SCHRIFTARTEN_ORDNER, STANDARD_FORMAT, format_namen_normalisieren
 
 GOOGLE_FONTS_BASIS = "https://raw.githubusercontent.com/google/fonts/main"
 
@@ -360,18 +360,7 @@ SCHRIFT_ALIASE: Dict[str, str] = {
     "ptmono": "pt mono",
 }
 
-FORMAT_KOERPER_SCHRIFT: Dict[str, str] = {
-    "br3": "liberation serif",
-    "atk2": "faustina",
-    "atk1": "eb garamond",
-    "atk3": "literata",
-    "br2": "pt serif",
-    "br1": "bitter",
-    "apa": "tinos",
-}
-
 INLINE_CODE_SCHRIFT = '("PT Mono", "JetBrains Mono")'
-AUTOR_ATK1_SCHRIFT = '("Inter", "Arimo", "Roboto")'
 AUTOR_AKZENT_SCHRIFT = '("Open Sans", "IBM Plex Sans", "Inter")'
 
 
@@ -396,9 +385,16 @@ def verfuegbare_typst_schriften() -> Set[str]:
     return set()
 
 
+def schriftart_fuer_schluessel(schluessel: str) -> str:
+    """Gibt die Typst-Schriftangabe für einen Katalogschlüssel zurück."""
+    eintrag = SCHRIFTARTEN_KATALOG.get(schluessel.strip().lower(), SCHRIFTARTEN_KATALOG["pt serif"])
+    return str(eintrag["typst_angabe"])
+
+
 def schriftart_aufloesen(schrift_arg: Optional[str], fmt: str = STANDARD_FORMAT) -> Tuple[str, str]:
     """Löst die Typst-Schriftangabe und den Anzeigenamen für den Fließtext auf."""
-    standard_schluessel = FORMAT_KOERPER_SCHRIFT.get(fmt, "pt serif")
+    norm_fmt = format_namen_normalisieren(fmt) or STANDARD_FORMAT
+    standard_schluessel = FORMAT_PROFILE[norm_fmt].standardschrift
 
     if schrift_arg:
         bereinigt = _normalisiere_schluessel(schrift_arg)
@@ -421,31 +417,6 @@ def schriftart_aufloesen(schrift_arg: Optional[str], fmt: str = STANDARD_FORMAT)
 
     eintrag = SCHRIFTARTEN_KATALOG[standard_schluessel]
     return str(eintrag["typst_angabe"]), str(eintrag["anzeigename"])
-
-
-def titel_schriftart_aufloesen(fmt: str, koerper_typst_angabe: str) -> str:
-    """Löst die Schriftart für die Hauptüberschrift (Titel) auf."""
-    if fmt == "atk1":
-        return str(SCHRIFTARTEN_KATALOG["gfs didot"]["typst_angabe"])
-    if fmt == "atk3":
-        return str(SCHRIFTARTEN_KATALOG["jost"]["typst_angabe"])
-    return koerper_typst_angabe
-
-
-def ueberschrift_schriftart_aufloesen(fmt: str, koerper_typst_angabe: Optional[str] = None) -> Optional[str]:
-    """Löst die Schriftart für Zwischenüberschriften auf."""
-    if fmt == "atk3":
-        return AUTOR_AKZENT_SCHRIFT
-    if fmt == "atk2":
-        return koerper_typst_angabe
-    return None
-
-
-def initial_schriftart_aufloesen(fmt: str, titel_typst_angabe: str) -> str:
-    """Löst die Schriftart für das große Textinitial (Drop Cap) auf."""
-    if fmt == "atk2":
-        return str(SCHRIFTARTEN_KATALOG["libre baskerville"]["typst_angabe"])
-    return titel_typst_angabe
 
 
 def ist_bekannte_mehrwort_schrift(text: str) -> bool:
@@ -581,7 +552,7 @@ def schriften_sicherstellen(still: bool = True) -> bool:
 def schriftarten_uebersicht() -> str:
     """Erstellt eine schlichte, übersichtliche Auflistung aller verfügbaren Schriftarten."""
     zeilen = [
-        "Verfügbare Schriftarten (-z NAME):",
+        "Verfügbare Schriftarten (-s <SCHRIFTART>):",
         "",
         "  Name                  Stil           Entspricht / Hinweis",
         "  --------------------  -------------  ------------------------------",
