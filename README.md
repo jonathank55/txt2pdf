@@ -1,13 +1,19 @@
 # txt2pdf
 
-Plattformunabhängiges Kommandozeilenwerkzeug zur typografischen Umwandlung von Text- und Markdown-Dateien (`.txt`, `.md`) in druckfertige PDFs über Typst.
+Kommandozeilenwerkzeug zur typografischen Umwandlung von Text- und Markdown-Dateien (`.txt`, `.md`) über [Typst](https://github.com/typst/typst) in druckfertige PDFs.
 
-## Besonderheiten
+## Überblick
 
-- **Keine Systemschriften nötig**: 35 quelloffene Schriftfamilien liegen direkt im Verzeichnis `Schriftarten/` im Programmordner und werden automatisch über `--font-path` eingebunden (inklusive quellenoffener Alternativen für klassische Verlagsschriften wie *Times New Roman*, *Garamond*, *Bodoni*, *Didot*, *Futura*, *Gill Sans*, *Optima*, *Baskerville* oder *Helvetica Neue*). Fehlende Schriftdateien werden beim Programmstart sowie bei der Installation automatisch nachgeladen.
-- **Offline-fähig**: Das Typst-Paket `@preview/droplet:0.3.1` für Großinitiale liegt direkt unter `pakete/` bei.
-- **Klarer Modulaufbau**: Deklarative Formatprofile in `module/konfiguration.py` sowie strikte Trennung in `module/` (Befehlszeile, Schriftarten, Textanalyse, Markdown/Typst, Web-Metadaten, Zitate, Dokumentbau und Typst-Ausführung) samt eigener Testsuite unter `tests/`.
-- **Robustes Bild- und Zitatverhalten**: Fehlende Bildpfade werden mit einem Hinweis übersprungen statt den Lauf abzubrechen; DOIs, ISBNs und URLs werden bei Bedarf parallel im APA-7-Format aufgelöst und zwischengespeichert.
+- **Drei klare Formate:** Zweispaltiger Bericht (`-BR`, Standard), dreispaltiger Artikel (`-ATK`) und APA-7-Bericht (`-APA`).
+- **35 mitgelieferte Schriftfamilien:** Alle Schriftarten liegen direkt unter `Schriftarten/` bei und werden über `--font-path` ohne Systeminstallation eingebunden. Klassische Schriftnamen wie *Times New Roman*, *Garamond*, *Futura*, *Baskerville*, *Didot*, *Bodoni*, *Optima* oder *Helvetica Neue* werden automatisch auf das jeweilige quelloffene Gegenstück abgebildet. Fehlende Schriftdateien lassen sich über `--schriften-laden` nachladen.
+- **Offline-fähig:** Das Typst-Paket `@preview/droplet:0.3.1` für Großinitiale liegt lokal unter `pakete/` vor.
+- **Automatische Quellenauflösung:** URLs, DOIs, ISBNs und Literaturangaben werden im APA-7-Format aufgelöst, alphabetisch sortiert und lokal zwischengespeichert.
+- **Fehlertolerante Bildverarbeitung:** Nicht gefundene Bildpfade werden mit einem Hinweis übersprungen, ohne die PDF-Erzeugung abzubrechen.
+
+## Voraussetzungen
+
+- Python 3 (Linux, macOS oder Windows)
+- `typst` im Suchpfad (`PATH`) oder in den üblichen Installationspfaden (z. B. Homebrew `/opt/homebrew/bin/typst`, `/home/linuxbrew/.linuxbrew/bin/typst`)
 
 ## Installation
 
@@ -17,7 +23,7 @@ Plattformunabhängiges Kommandozeilenwerkzeug zur typografischen Umwandlung von 
 curl -fsSL https://raw.githubusercontent.com/jonathank55/txt2pdf/main/install.sh | bash
 ```
 
-### Manuell
+### Manuell aus lokalem Klon
 
 ```bash
 git clone https://github.com/jonathank55/txt2pdf.git ~/.local/share/txt2pdf
@@ -25,10 +31,7 @@ cd ~/.local/share/txt2pdf
 ./install.sh
 ```
 
-## Voraussetzungen
-
-- Linux oder macOS (oder Windows) mit Python 3
-- Typst (`typst` im Suchpfad, z. B. über Paketverwaltung oder Homebrew)
+Das Installationsskript prüft Python 3 und Typst, legt eine Verknüpfung unter `~/.local/bin/txt2pdf` an und prüft bzw. lädt alle Schriftdateien in `Schriftarten/`.
 
 ## Verwendung
 
@@ -36,28 +39,87 @@ cd ~/.local/share/txt2pdf
 txt2pdf <OPTIONEN> <DATEI>
 ```
 
+Ohne explizite Formatangabe nutzt `txt2pdf` das gespeicherte Standardformat (werkseitig `-BR`).
+
 ### Formate
 
-| Schalter | Beschreibung |
-| :--- | :--- |
-| `-BR` (`-br`) | Zweispaltiger Bericht (2 Spalten, PT Serif, 12pt, Standard) |
-| `-ATK` (`-atk`) | Dreispaltiger Artikel (3 Spalten, Faustina, 9pt, Großinitial) |
-| `-APA` (`-apa`) | APA-Bericht (US-Letter, Tinos, 12pt, APA-7-Aufsatzformat) |
+| Schalter | Beschreibung | Seiten & Spalten | Standardschrift & Größe | Standardränder | Satz & Trennung |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `-BR` (oder `-br`) | Zweispaltiger Bericht | A4, 2 Spalten | PT Serif, 12 pt | Groß (`22 mm` / `24 mm`) | Blocksatz, Silbentrennung |
+| `-ATK` (oder `-atk`) | Dreispaltiger Artikel | A4, 3 Spalten | Faustina, 9 pt, Großinitial | Mittel (`16 mm` / `18 mm`) | Blocksatz, Silbentrennung |
+| `-APA` (oder `-apa`) | APA-Bericht | US-Letter, 1 Spalte | Tinos, 12 pt, Titelseite | APA (`25,4 mm`) | Flattersatz, ohne Trennung |
 
-### Optionen
+### Befehlszeilen-Optionen
 
-- `-s <SCHRIFTART>`: Schriftart wählen (Übersicht über `--schriftarten-anzeigen`)
-- `-g {6-12}`: Textgröße von `6` bis `12` pt
-- `-t <TITEL>`, `-a <AUTOR>`, `-d <DATUM>`: Dokumentdaten überschreiben
-- `-o <AUSGABEPFAD>`: Zielpfad der erzeugten PDF-Datei
-- `--schriftarten-anzeigen`: Übersicht aller verfügbaren Schriftarten anzeigen
-- `--schriften-laden`: Fehlende Schriftarten in `Schriftarten/` nachladen
-- `--format-speichern <-NAME>`: Standardformat dauerhaft speichern (z. B. `--format-speichern -ATK`)
-- `-F`: Flattersatz erzwingen
+**Formate:**
+- `-BR`: Zweispaltiger Bericht
+- `-ATK`: Dreispaltiger Artikel
+- `-APA`: APA-Bericht
+
+**Schriftart und Textgröße:**
+- `-s <SCHRIFTART>`: Schriftart für den Fließtext wählen (unterstützt auch mehrwortige Namen wie `-s Open Sans`).
+- `-g {6-12}`: Textgröße in Punkt zwischen `6` und `12` (z. B. `-g 10` oder `-g 10.5`).
+
+**Dokumentdaten und Extras:**
+- `-t <TITEL>`: Dokumenttitel überschreiben
+- `-a <AUTOR>`: Autor überschreiben
+- `-d <DATUM>`: Datum setzen
+- `-o <AUSGABEPFAD>`: Ausgabedatei (`.pdf`) festlegen; Standard ist `<DATEINAME>.pdf` im Quellordner
+- `--schriftarten-anzeigen`: Liste aller 35 verfügbaren Schriftfamilien inklusive Aliasnamen ausgeben
+- `--schriften-laden`: Fehlende Schriftdateien in `Schriftarten/` herunterladen
+- `--format-speichern <-NAME>`: Standardformat dauerhaft in `~/.config/txt2pdf/einstellungen.json` speichern (z. B. `--format-speichern -ATK`)
+
+**Sonstige Anpassungen:**
+- `-F`: Linksbündigen Flattersatz erzwingen
 - `-B`: Blocksatz erzwingen
 - `-S`: Silbentrennung erzwingen
-- `-L`: Literaturverzeichnis ausschalten (Links bleiben klickbar im Text)
-- `-rK`, `-rM`, `-rG`, `-rR`: Kleine, mittlere, große oder riesige Ränder
+- `-L`: Automatisches Literaturverzeichnis ausschalten (Links bleiben im Text klickbar)
+- `-rK`: Kleine Ränder (`10 mm` / `12 mm`)
+- `-rM`: Mittlere Ränder (`16 mm` / `18 mm`)
+- `-rG`: Große Ränder (`22 mm` / `24 mm`)
+- `-rR`: Riesige Ränder (`34 mm` / `36 mm`)
+
+### Beispiele
+
+```bash
+# Bericht im Standardformat (-BR) erstellen
+txt2pdf bericht.txt
+
+# Dreispaltigen Artikel mit eigener Schrift und größeren Rändern erzeugen
+txt2pdf -ATK -s "EB Garamond" -g 10 -rG aufsatz.md
+
+# APA-Bericht mit expliziter Silbentrennung und Ausgabepfad
+txt2pdf -APA -S -o ~/Dokumente/hausarbeit.pdf entwurf.txt
+
+# Standardformat dauerhaft auf -ATK umstellen
+txt2pdf --format-speichern -ATK
+```
+
+## Voraussetzungen des Eingabeformats
+
+- **Dateityp und Kodierung:** Ausschließlich `.txt` oder `.md` in UTF-8. Andere Formate und Verzeichnisse werden abgewiesen.
+- **Titel, Autor und Datum:** Werden automatisch aus dem Dateinamen (z. B. `Titel - Autor (DE).txt`, Unterstriche werden zu Leerzeichen) oder aus den ersten Zeilen des Dokuments (`Titel:`, `# Titel`, `Autor:`, Datumszeile) erkannt und lassen sich über `-t`, `-a`, `-d` überschreiben.
+- **Überschriften:** Markdown-Überschriften (`#` bis `######`) sowie kurze, alleinstehende Sätze ohne Einzug. Mehrere direkte einzeilige Kurzzeilen ohne Leerzeile dazwischen werden in `-BR` und `-ATK` kursiv als Metadatenblock gruppiert.
+- **Absätze:** Leerzeilen trennen Absätze mit vertikalem Abstand; Zeilen mit führendem Tabulator oder Leerzeichen erzeugen einen Erstzeileneinzug.
+- **Auszeichnungen und Struktur:** `**fett**`, `*kursiv*` / `_kursiv_`, `` `Code` ``, `~~durchgestrichen~~`, `[Text](URL)`, `> Blockzitat`, `-` / `1.` Listen, `---` Trennlinien sowie Markdown-Tabellen.
+- **Bilder:** Lokaler oder relativer Dateipfad in einer eigenen Zeile oder `![Beschreibung](pfad.png)`. Folgt direkt darunter eine kurze Erläuterung (oder eine Zeile mit `Abbildung`/`Figure`/`Quelle`), wird sie als Bildunterschrift gesetzt.
+- **Quellen und Literaturverzeichnis:** HTTP/HTTPS-URLs, DOIs (`doi:10...`), ISBN-10/ISBN-13 sowie Abschnitte unter `Quellen`, `Literatur`, `Literaturverzeichnis`, `References`, `Sources` oder `Bibliography` werden automatisch ins APA-7-Literaturverzeichnis aufgenommen (mit `-L` abschaltbar).
+
+## Aufbau für Entwickler
+
+Die gesamte Layoutdefinition jedes Formats liegt gebündelt in der Datenklasse `FormatProfil` in `module/konfiguration.py`. Anpassungen an Spalten, Rändern, Schriften, Abständen, Initialen oder Überschriften erfordern ausschließlich Änderungen am jeweiligen `FormatProfil`-Eintrag.
+
+- `txt2pdf`: Startskript
+- `module/konfiguration.py`: Pfade, `FormatProfil`-Definitionen (`br`, `atk`, `apa`), Randvorgaben und Speichern des Standardformats
+- `module/befehlszeile.py`: Hilfetext, Argumentparser und Umwandlungssteuerung
+- `module/dokument_bauer.py`: Erzeugung des vollständigen Typst-Quelltextes aus `FormatProfil`
+- `module/markdown_typst.py`: Umwandlung von Text-, Markdown-, Tabellen-, Listen- und Bildblöcken nach Typst
+- `module/textanalyse.py`: Erkennung von Metadaten, Überschriften, ISBNs, APA-Zitaten und Dokumentsprache
+- `module/schriftarten.py`: Katalog und automatischer Download der 35 lokal hinterlegten Schriftfamilien
+- `module/web_metadaten.py`: Metadatenextraktion aus HTML, JSON-LD, oEmbed, Plattform-APIs und Web-PDFs
+- `module/zitate.py`: APA-7-Formatierung, Zwischenspeicher und Bau des Literaturverzeichnisses
+- `module/typst_ausfuehrung.py`: Aufruf von `typst compile` mit lokalem Schrift- und Paketpfad
+- `module/ausgabe.py`: Einheitliche Terminalausgaben auf `stdout` und `stderr`
 
 ## Tests ausführen
 
