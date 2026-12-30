@@ -258,7 +258,8 @@ def anfuehrungszeichen_typografisch(
 def typst_maskieren(zeile: str, sprache: Optional[str] = None) -> str:
     """Maskiert Typst-Steuerzeichen und wandelt optional Text-Anführungszeichen sprachgerecht um."""
     ergebnis = anfuehrungszeichen_typografisch(zeile, sprache=sprache) if sprache else zeile
-    for zeichen in ("#", "$", "@", "[", "]", "*", "<", ">"):
+    ergebnis = ergebnis.replace("\\", "\\\\")
+    for zeichen in ("#", "$", "@", "[", "]", "*", "<", ">", "_", "~", "`"):
         ergebnis = ergebnis.replace(zeichen, f"\\{zeichen}")
     return ergebnis.replace("//", r"\/\/").replace("/*", r"\/\*").replace("*/", r"\*\/")
 
@@ -277,17 +278,29 @@ def url_bereinigen(url_roh: str) -> str:
 
 
 def urls_aus_text_extrahieren(text: str) -> List[str]:
-    """Extrahiert alle eindeutigen HTTP/HTTPS-URLs aus einem Dokument."""
+    """Extrahiert alle eindeutigen HTTP/HTTPS-URLs und DOIs aus einem Dokument."""
     md_urls = re.findall(r"\[(?:[^\]]+)\]\((https?://[^\s\)]+)\)", text)
     nackte_urls = re.findall(r'https?://[^\s<>\"\'\[\]]+', text)
 
     alle: List[str] = []
     gesehen = set()
-    for url_roh in md_urls + nackte_urls:
-        sauber = url_bereinigen(url_roh)
+
+    def _ergaenzen(kandidat: str) -> None:
+        sauber = url_bereinigen(kandidat)
         if sauber and sauber not in gesehen:
             gesehen.add(sauber)
             alle.append(sauber)
+
+    for url_roh in md_urls + nackte_urls:
+        _ergaenzen(url_roh)
+
+    # DOIs außerhalb bereits erfasster URLs aufnehmen, damit sie auch im Fließtext im
+    # Literaturverzeichnis erscheinen.
+    ohne_urls = re.sub(r'https?://[^\s<>\"\'\[\]]+', " ", text)
+    for treffer in re.finditer(r'(?i)\bdoi:\s*(10\.\d{4,9}/[^\s<>\"\'\[\]]+)', ohne_urls):
+        _ergaenzen(f"https://doi.org/{url_bereinigen(treffer.group(1))}")
+    for treffer in re.finditer(r'(?<![\w/])10\.\d{4,9}/[^\s<>\"\'\[\]]+', ohne_urls):
+        _ergaenzen(f"https://doi.org/{url_bereinigen(treffer.group(0))}")
     return alle
 
 
@@ -303,9 +316,8 @@ def inhalt_zu_typst(
         beschriftung = m.group(1)
         url = url_bereinigen(m.group(2))
         idx = len(links)
-        links.append(
-            f'#link("{typst_zeichenkette_maskieren(url)}")[{typst_maskieren(beschriftung, sprache=sprache)}]'
-        )
+        beschriftung_typst = inhalt_zu_typst(beschriftung, sprache=sprache)
+        links.append(f'#link("{typst_zeichenkette_maskieren(url)}")[{beschriftung_typst}]')
         return f"TYPSTLINKPLH{idx}ENDE"
 
     def _speichere_nackte_url(m: re.Match) -> str:
@@ -385,7 +397,8 @@ def inhalt_zu_typst(
     text = text.replace("—", " – ").replace("---", "--")
     text = re.sub(r"\s*–\s*", " – ", text)
 
-    for zeichen in ("#", "$", "@", "[", "]", "<", ">", "*", "_"):
+    text = text.replace("\\", "\\\\")
+    for zeichen in ("#", "$", "@", "[", "]", "<", ">", "*", "_", "~", "`"):
         text = text.replace(zeichen, f"\\{zeichen}")
     text = text.replace("//", r"\/\/").replace("/*", r"\/\*").replace("*/", r"\*\/")
 
@@ -410,32 +423,65 @@ def bildpfad_aufloesen(roh_pfad: str, dokument_ordner: str = "") -> Optional[str
         return None
 
     bereinigt = roh_pfad.strip().strip("\"'")
-    if bereinigt.startswith("file://"):
-        bereinigt = urllib.parse.unquote(bereinigt[7:])
+    if bereinigt.lower().startswith("file://"):
+        geparst = urllib.parse.urlparse(bereinigt)
+        pfad = urllib.parse.unquote(geparst.path)
+        if geparst.netloc:
+            pfad = f"//{geparst.netloc}{pfad}"
+        if re.match(r"^/[A-Za-z]:", pfad):
+            pfad = pfad[1:]
+        bereinigt = pfad
     if bereinigt.startswith("~"):
         bereinigt = os.path.expanduser(bereinigt)
 
     unescaped = bereinigt.replace(r"\ ", " ").replace(r"\:", ":")
     basis_name = ntpath.basename(unescaped) or os.path.basename(unescaped)
+    arbeitsordner = os.getcwd()
 
-    kandidaten: List[str] = [unescaped, bereinigt]
-    if dokument_ordner:
-        kandidaten.extend([
-            os.path.join(dokument_ordner, unescaped),
-            os.path.join(dokument_ordner, bereinigt),
-        ])
+    def _basis_varianten() -> List[str]:
+        varianten: List[str] = []
         if basis_name:
             for unterordner in ("", "Bilder", "bilder", "images", "assets"):
-                pfad = os.path.join(dokument_ordner, unterordner, basis_name) if unterordner else os.path.join(dokument_ordner, basis_name)
-                kandidaten.append(pfad)
+                varianten.append(
+                    os.path.join(unterordner, basis_name) if unterordner else basis_name
+                )
+        return varianten
 
-    arbeitsordner = os.getcwd()
-    kandidaten.append(os.path.join(arbeitsordner, unescaped))
-    if basis_name:
-        kandidaten.append(os.path.join(arbeitsordner, basis_name))
+    def _relative_varianten(pfad: str) -> List[str]:
+        varianten = [pfad]
+        if basis_name:
+            for unterordner in ("Bilder", "bilder", "images", "assets"):
+                varianten.append(os.path.join(unterordner, basis_name))
+        return varianten
 
+    kandidaten: List[str] = []
+    if os.path.isabs(unescaped):
+        kandidaten.append(unescaped)
+        # Für fremde absolute Pfade (z. B. aus anderen Systemen) nach dem Dateinamen suchen
+        for ordner in ([dokument_ordner] if dokument_ordner else []) + [arbeitsordner]:
+            for variante in _basis_varianten():
+                kandidaten.append(os.path.join(ordner, variante))
+    else:
+        for ordner in ([dokument_ordner] if dokument_ordner else []) + [arbeitsordner]:
+            for variante in _relative_varianten(unescaped):
+                kandidaten.append(os.path.join(ordner, variante))
+    if bereinigt != unescaped:
+        if os.path.isabs(bereinigt):
+            kandidaten.append(bereinigt)
+        else:
+            for ordner in ([dokument_ordner] if dokument_ordner else []) + [arbeitsordner]:
+                for variante in _relative_varianten(bereinigt):
+                    kandidaten.append(os.path.join(ordner, variante))
+
+    gesehen = set()
     for kandidat in kandidaten:
-        if kandidat and os.path.isfile(kandidat):
+        if not kandidat:
+            continue
+        normiert = os.path.normcase(os.path.abspath(kandidat))
+        if normiert in gesehen:
+            continue
+        gesehen.add(normiert)
+        if os.path.isfile(kandidat):
             return os.path.abspath(kandidat)
 
     return None
@@ -460,7 +506,7 @@ def bildunterschrift_formatieren(text: str, sprache: str = "de") -> str:
     if not sauber:
         return ""
 
-    if any(z in sauber for z in ("*", "_", "`")):
+    if any(z in sauber for z in ("*", "_", "`", "—", "[")):
         return inhalt_zu_typst(sauber, sprache=sprache)
 
     m_pref = _BILDUNTERSCHRIFT_PRAEFIX_RE.match(sauber)
@@ -865,7 +911,20 @@ def _absaetze_aus_zeilen(
             aktuelle_zeilen.append(zeile)
             continue
 
+        if s.startswith(">"):
+            if aktuelle_zeilen and all(cl.lstrip().startswith(">") for cl in aktuelle_zeilen):
+                aktuelle_zeilen.append(zeile)
+            else:
+                _abschliessen()
+                aktueller_abstand = leerzeilen_zaehler
+                leerzeilen_zaehler = 0
+                aktuelle_zeilen = [zeile]
+            continue
+
         if aktuelle_zeilen and any(re.match(r"^[-*•]\s+|^\d+[\.\)]\s+", cl.strip()) for cl in aktuelle_zeilen):
+            if ist_eingerueckt and not re.match(r"^[-*•]\s+|^\d+[\.\)]\s+", s):
+                aktuelle_zeilen.append(zeile)
+                continue
             _abschliessen()
 
         ist_tabelle = s.startswith("|") or (s.endswith("|") and "|" in s[1:-1])
@@ -876,7 +935,7 @@ def _absaetze_aus_zeilen(
         ist_datum_oder_meta = bool(re.match(r"^\d{1,2}\.\d{1,2}\.\d{2,4}$|^\d{4}-\d{2}-\d{2}$", s))
         ist_isolierter_kandidat = not ist_eingerueckt and (ist_einzelner_satz(s) or ist_datum_oder_meta) and len(s) <= 250
 
-        if not ist_tabelle and (ist_bild or s.startswith(">") or ist_isolierter_kandidat):
+        if not ist_tabelle and (ist_bild or ist_isolierter_kandidat):
             _abschliessen()
             absaetze.append(AbsatzBlock(text=s, raw_lines=[zeile], has_indent=False, blank_lines_before=leerzeilen_zaehler))
             leerzeilen_zaehler = 0
@@ -993,6 +1052,7 @@ def textkoerper_zu_typst(
     letztes_war_fliesstext = False
     letztes_war_ueberschrift = False
     zu_ueberspringen = set()
+    ausstehender_abstand = ""
 
     for i, block in enumerate(absaetze):
         if i in zu_ueberspringen:
@@ -1010,6 +1070,9 @@ def textkoerper_zu_typst(
             abstand_oben = f"#v({0.8 + (block.blank_lines_before - 1) * 1.0:g}em)\n"
         else:
             abstand_oben = ""
+        if ausstehender_abstand:
+            abstand_oben = f"{ausstehender_abstand}{abstand_oben}"
+            ausstehender_abstand = ""
 
         # 1. Trennlinie
         if block.is_separator or (einzeilig and re.match(r"^[=\-_*~]{3,}\s*$", flachtext)):
@@ -1043,10 +1106,18 @@ def textkoerper_zu_typst(
                     unterschrift_text = " ".join(z.strip() for z in naechster_p.text.splitlines()).strip()
                     zu_ueberspringen.add(i + 1)
 
+            quelle_text = ""
+            beschriftung_text = unterschrift_text
+            m_quelle = _BILD_QUELLE_PRAEFIX_RE.match(unterschrift_text.strip())
+            if m_quelle:
+                quelle_text = m_quelle.group("rest").strip().rstrip(".")
+                beschriftung_text = alt_text
+
             if aufgeloest:
                 fig_code = abbildung_typst(
                     aufgeloest,
-                    beschriftung=unterschrift_text,
+                    beschriftung=beschriftung_text,
+                    quelle=quelle_text,
                     bildunterschrift_groesse=bildunterschrift_groesse,
                     blocksatz=mit_blocksatz,
                     sprache=sprache,
@@ -1054,6 +1125,7 @@ def textkoerper_zu_typst(
                 typst_elemente.append(f"{abstand_oben}{fig_code}")
             else:
                 drucke_warnung(f"Bilddatei nicht gefunden und übersprungen: {ziel_roh}")
+                ausstehender_abstand = abstand_oben
             letztes_war_fliesstext = False
             continue
 
@@ -1134,6 +1206,10 @@ def textkoerper_zu_typst(
                 vorheriger_num = bool(vorheriger and re.match(r"^\d+[\.\)]\s+", vorheriger.text.splitlines()[0].strip()))
                 if (naechster_num or vorheriger_num) and not (dezimal or versalien or kapitel_praefix):
                     ist_num_listenpunkt = True
+                elif not (dezimal or versalien or kapitel_praefix):
+                    # Einzelner nummerierter Punkt mit Satzende oder ab Nummer 2 ist ein Listenpunkt
+                    if erste_zeile.rstrip().endswith((".", "!", "?")) or not erste_zeile.startswith("1."):
+                        ist_num_listenpunkt = True
 
         ist_isolierter_satz = (
             not block.has_indent

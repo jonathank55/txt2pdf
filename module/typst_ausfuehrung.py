@@ -2,15 +2,18 @@
 """Suche nach Typst und sichere PDF-Kompilierung."""
 
 import os
+import re
 import shutil
 import subprocess
 import sys
 import time
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from .ausgabe import drucke_warnung
 from .konfiguration import PAKETE_ORDNER, SCHRIFTARTEN_ORDNER
 from .schriftarten import schriften_sicherstellen
+
+TYPST_MINDESTVERSION: Tuple[int, int, int] = (0, 11, 0)
 
 
 def typst_programm_finden() -> Optional[str]:
@@ -27,10 +30,50 @@ def typst_programm_finden() -> Optional[str]:
         os.path.expanduser("~/.cargo/bin/typst"),
         os.path.expanduser("~/.local/bin/typst"),
     ]
+    if sys.platform == "win32":
+        lokal = os.environ.get("LOCALAPPDATA", "")
+        programm = os.environ.get("ProgramFiles", r"C:\Program Files")
+        if lokal:
+            kandidaten.extend([
+                os.path.join(lokal, "Programs", "Typst", "bin", "typst.exe"),
+                os.path.join(lokal, "Microsoft", "WinGet", "Links", "typst.exe"),
+            ])
+        kandidaten.extend([
+            os.path.join(programm, "Typst", "typst.exe"),
+            os.path.expanduser(r"~\.cargo\bin\typst.exe"),
+        ])
     for pfad in kandidaten:
-        if os.path.isfile(pfad) and os.access(pfad, os.X_OK):
+        if pfad and os.path.isfile(pfad) and os.access(pfad, os.X_OK):
             return pfad
     return None
+
+
+def typst_version_ermitteln(typst_prog: str) -> Optional[Tuple[int, int, int]]:
+    """Liest die Versionsnummer einer Typst-Installation aus."""
+    try:
+        ergebnis = subprocess.run(
+            [typst_prog, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except Exception:
+        return None
+    if ergebnis.returncode != 0:
+        return None
+    m = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", ergebnis.stdout or "")
+    if not m:
+        return None
+    return int(m.group(1)), int(m.group(2)), int(m.group(3) or 0)
+
+
+def _ausgabe_entfernen(pfad: str) -> None:
+    """Entfernt eine veraltete Ausgabedatei, sofern vorhanden."""
+    if os.path.exists(pfad):
+        try:
+            os.remove(pfad)
+        except OSError:
+            pass
 
 
 def typst_kompilieren(typst_quelltext: str, ausgabe_pdf: str) -> Optional[str]:
@@ -42,7 +85,15 @@ def typst_kompilieren(typst_quelltext: str, ausgabe_pdf: str) -> Optional[str]:
             "dass 'typst' im PATH liegt."
         )
 
-    schriften_sicherstellen(still=False)
+    version = typst_version_ermitteln(typst_prog)
+    if version is not None and version < TYPST_MINDESTVERSION:
+        return (
+            f"Typst {version[0]}.{version[1]}.{version[2]} ist zu alt. "
+            f"Benötigt wird mindestens Version "
+            f"{TYPST_MINDESTVERSION[0]}.{TYPST_MINDESTVERSION[1]}.{TYPST_MINDESTVERSION[2]}."
+        )
+
+    schriften_sicherstellen(still=True)
 
     abs_ausgabe = os.path.abspath(ausgabe_pdf)
     os.makedirs(os.path.dirname(abs_ausgabe), exist_ok=True)
@@ -75,8 +126,10 @@ def typst_kompilieren(typst_quelltext: str, ausgabe_pdf: str) -> Optional[str]:
             timeout=90,
         )
     except subprocess.TimeoutExpired:
+        _ausgabe_entfernen(abs_ausgabe)
         return "Zeitüberschreitung beim Kompilieren durch Typst."
     except OSError as fehler:
+        _ausgabe_entfernen(abs_ausgabe)
         return f"Start von Typst fehlgeschlagen: {fehler}"
     finally:
         if os.path.exists(temp_typ):
@@ -92,4 +145,5 @@ def typst_kompilieren(typst_quelltext: str, ausgabe_pdf: str) -> Optional[str]:
                     drucke_warnung(zeile.strip())
         return None
 
+    _ausgabe_entfernen(abs_ausgabe)
     return ergebnis.stderr.strip() or f"Typst beendet mit Rückgabecode {ergebnis.returncode}."

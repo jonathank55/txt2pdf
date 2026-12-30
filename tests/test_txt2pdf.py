@@ -45,6 +45,7 @@ from module.markdown_typst import (
     bildunterschrift_formatieren,
     inhalt_zu_typst,
     textkoerper_zu_typst,
+    urls_aus_text_extrahieren,
 )
 from module.schriftarten import SCHRIFTARTEN_KATALOG, schriftart_aufloesen, schriften_sicherstellen
 from module.textanalyse import (
@@ -211,6 +212,58 @@ class TestBefehlszeile(unittest.TestCase):
         self.assertEqual(opt_apa.format_name, "apa")
         self.assertIs(opt_apa.linksbuendig, False)
         self.assertEqual(opt_apa.raender, "k")
+
+    def test_wildcards_werden_natuerlich_aufgeloest_und_sortiert_umgewandelt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, inhalt in (
+                ("zwei.txt", "Zweiter Bericht\n\nKurzer Absatz zwei.\n"),
+                ("eins.txt", "Erster Bericht\n\nKurzer Absatz eins.\n"),
+            ):
+                with open(os.path.join(tmp, name), "w", encoding="utf-8") as f:
+                    f.write(inhalt)
+            with open(os.path.join(tmp, "notiz.csv"), "w", encoding="utf-8") as f:
+                f.write("a;b\n")
+
+            puffer_out = io.StringIO()
+            puffer_err = io.StringIO()
+            with contextlib.redirect_stdout(puffer_out), contextlib.redirect_stderr(puffer_err):
+                code = hauptprogramm(["-BR", os.path.join(tmp, "*.txt")])
+            self.assertEqual(code, 0, puffer_err.getvalue())
+            self.assertTrue(os.path.isfile(os.path.join(tmp, "eins.pdf")))
+            self.assertTrue(os.path.isfile(os.path.join(tmp, "zwei.pdf")))
+            self.assertFalse(os.path.exists(os.path.join(tmp, "notiz.pdf")))
+            ausgabe = puffer_out.getvalue()
+            self.assertLess(ausgabe.find("eins.pdf"), ausgabe.find("zwei.pdf"))
+
+            # Ohne Treffer muss ein Fehlerstatus zurückgegeben werden.
+            puffer_err = io.StringIO()
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(puffer_err):
+                code_leer = hauptprogramm([os.path.join(tmp, "*.md")])
+            self.assertNotEqual(code_leer, 0)
+            self.assertIn("Keine passenden", puffer_err.getvalue())
+
+            # -o ist bei mehreren Treffern unzulässig.
+            gesamt_pdf = os.path.join(tmp, "gesamt.pdf")
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                code_mehrfach = hauptprogramm([os.path.join(tmp, "*.txt"), "-o", gesamt_pdf])
+            self.assertEqual(code_mehrfach, 2)
+            self.assertFalse(os.path.exists(gesamt_pdf))
+
+            # Von der Shell unquotiert expandierte Einzeldateien werden ebenfalls verarbeitet.
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                code_einzeln = hauptprogramm(
+                    [os.path.join(tmp, "eins.txt"), os.path.join(tmp, "zwei.txt")]
+                )
+            self.assertEqual(code_einzeln, 0)
+
+            # Eckige Klammern im Dateinamen dürfen die exakte Datei nicht verdecken.
+            eckig_txt = os.path.join(tmp, "[entwurf].txt")
+            with open(eckig_txt, "w", encoding="utf-8") as f:
+                f.write("Entwurf\n\nKurzer Absatz.\n")
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                code_eckig = hauptprogramm([eckig_txt])
+            self.assertEqual(code_eckig, 0)
+            self.assertTrue(os.path.isfile(os.path.join(tmp, "[entwurf].pdf")))
 
     def test_entfernte_und_ungueltige_optionen_werden_abgelehnt(self):
         ungueltige_aufrufe = [
@@ -425,10 +478,10 @@ class TestTextanalyse(unittest.TestCase):
 
     def test_dateiname_mit_sprachzusatz_en(self):
         titel, autor = titel_und_autor_aus_dateiname(
-            "Career Event Essay - Jonathan Klatchko (EN)"
+            "Career Event Essay - Max Mustermann (EN)"
         )
         self.assertEqual(titel, "Career Event Essay")
-        self.assertEqual(autor, "Jonathan Klatchko")
+        self.assertEqual(autor, "Max Mustermann")
 
     def test_dateiname_mit_langversion_und_autor_am_anfang(self):
         titel, autor = titel_und_autor_aus_dateiname(
@@ -439,9 +492,9 @@ class TestTextanalyse(unittest.TestCase):
 
     def test_unterstriche_im_dateinamen_als_titel_durch_leerzeichen_ersetzt(self):
         self.assertEqual(unterstriche_in_titel_ersetzen("Mein_Toller_Aufsatz"), "Mein Toller Aufsatz")
-        titel, autor = titel_und_autor_aus_dateiname("Gift_im_Milchzahn_-_Jonathan_Klatchko_(EN)")
+        titel, autor = titel_und_autor_aus_dateiname("Gift_im_Milchzahn_-_Erika_Musterfrau_(EN)")
         self.assertEqual(titel, "Gift im Milchzahn")
-        self.assertEqual(autor, "Jonathan Klatchko")
+        self.assertEqual(autor, "Erika Musterfrau")
 
         titel2, autor2 = titel_und_autor_aus_dateiname("Max_Mustermann_-_KI_im_Alltag_-_Langversion")
         self.assertEqual(titel2, "KI im Alltag")
@@ -452,10 +505,10 @@ class TestTextanalyse(unittest.TestCase):
 
     def test_titel_und_autor_bereinigen_entfernt_vertauschung_und_doppelung(self):
         titel, autor = titel_und_autor_bereinigen(
-            "Jonathan Klatchko", "Career Event Essay (EN)"
+            "Max Mustermann", "Career Event Essay (EN)"
         )
         self.assertEqual(titel, "Career Event Essay")
-        self.assertEqual(autor, "Jonathan Klatchko")
+        self.assertEqual(autor, "Max Mustermann")
 
         titel2, autor2 = titel_und_autor_bereinigen(
             "Aufsatz: Finanzmärkte - Max Mustermann", "Max Mustermann"
@@ -465,13 +518,14 @@ class TestTextanalyse(unittest.TestCase):
 
         titel3, autor3 = titel_und_autor_bereinigen(
             "Design Rationale: Los Angeles Restaurant Location",
-            "Group 7: Aby Tibesar-Magassa, Jonathan Klatchko, Ralph Huizar",
+            "Team 7: Anna Schmidt, Max Mustermann, Lisa Weber",
         )
         self.assertEqual(titel3, "Design Rationale: Los Angeles Restaurant Location")
-        self.assertEqual(autor3, "Group 7: Aby Tibesar-Magassa, Jonathan Klatchko, Ralph Huizar")
+        self.assertEqual(autor3, "Team 7: Anna Schmidt, Max Mustermann, Lisa Weber")
 
     def test_ist_autorenname_faelle(self):
-        self.assertTrue(ist_autorenname("Jonathan Klatchko"))
+        self.assertTrue(ist_autorenname("Max Mustermann"))
+        self.assertTrue(ist_autorenname("Erika Musterfrau"))
         self.assertTrue(ist_autorenname("von Anna-Lena Meyer"))
         self.assertFalse(ist_autorenname("EN"))
         self.assertFalse(ist_autorenname("EINLEITUNG"))
@@ -587,6 +641,32 @@ class TestMarkdownUndTextkoerper(unittest.TestCase):
         self.assertEqual(bib_eintraege, ["https://example.org/bericht"])
         self.assertFalse(hat_einzuege)
 
+    def test_dois_im_fliesstext_werden_erfasst_und_dedupliziert(self):
+        text = (
+            "Erster Verweis auf doi:10.1234/beispiel.alpha im Text.\n"
+            "Zweiter Verweis auf https://doi.org/10.1234/beispiel.alpha.\n"
+            "Dritter Verweis auf 10.5678/studie-42.\n"
+        )
+        urls = urls_aus_text_extrahieren(text)
+        self.assertEqual(
+            urls,
+            [
+                "https://doi.org/10.1234/beispiel.alpha",
+                "https://doi.org/10.5678/studie-42",
+            ],
+        )
+
+        koerper, erfasste_urls, _, _, _ = textkoerper_zu_typst(
+            [
+                "Ein Absatz erwähnt doi:10.1234/beispiel.alpha im Fließtext. "
+                "Ein zweiter Satz steht daneben."
+            ],
+            fmt="br",
+        )
+        self.assertIn("doi:", koerper)
+        self.assertIn("https://doi.org/10.1234/beispiel.alpha", koerper)
+        self.assertEqual(erfasste_urls, ["https://doi.org/10.1234/beispiel.alpha"])
+
     def test_nummerierte_listen_ohne_doppelte_nummerierung(self):
         zeilen = [
             "1. Erster Listenpunkt mit mehreren Sätzen. Zweiter Satz.",
@@ -679,7 +759,7 @@ class TestSchriftartenFormateUndOfflineTypst(unittest.TestCase):
     def test_alle_formate_kompilieren_offline_mit_bild_und_markdown(self):
         text = (
             "Career Event Essay\n"
-            "Jonathan Klatchko\n"
+            "Max Mustermann\n"
             "14. November 2026\n\n"
             "Erster Absatz beginnt mit einem echten Buchstaben, damit das Initial sauber funktioniert. "
             "Dieser Satz enthält **Fettdruck**, _Kursivschrift_ und `Code`.\n\n"
@@ -696,7 +776,7 @@ class TestSchriftartenFormateUndOfflineTypst(unittest.TestCase):
             bild_pfad = os.path.join(tmp, "beispiel.png")
             _gueltiges_test_png_schreiben(bild_pfad)
 
-            for dateiname in ("Aufsatz - Jonathan Klatchko (EN).txt", "Aufsatz - Jonathan Klatchko (EN).md"):
+            for dateiname in ("Aufsatz - Max Mustermann (EN).txt", "Aufsatz - Max Mustermann (EN).md"):
                 pfad = os.path.join(tmp, dateiname)
                 with open(pfad, "w", encoding="utf-8") as f:
                     f.write(text)
@@ -708,7 +788,7 @@ class TestSchriftartenFormateUndOfflineTypst(unittest.TestCase):
             try:
                 for fmt_flag in ("-BR", "-br", "-ATK", "-atk", "-APA", "-apa"):
                     for endung in ("txt", "md"):
-                        quellpfad = os.path.join(tmp, f"Aufsatz - Jonathan Klatchko (EN).{endung}")
+                        quellpfad = os.path.join(tmp, f"Aufsatz - Max Mustermann (EN).{endung}")
                         pdf_pfad = os.path.join(tmp, f"ausgabe_{fmt_flag.lstrip('-')}_{endung}.pdf")
                         puffer_out = io.StringIO()
                         puffer_err = io.StringIO()
@@ -902,8 +982,8 @@ class TestSchriftartenFormateUndOfflineTypst(unittest.TestCase):
             "Siehe die Übersicht unter https://example.org/uebersicht sowie [Bericht](https://example.org/bericht).\n\n"
             "https://example.org/isoliert\n\n"
             "Sources\n\n"
-            "City of Los Angeles Office of Finance. (2026). Listing of Active Businesses. "
-            "https://public.tableau.com/authoring/Group7Tableau/Blatt1#1\n"
+            "Office of Finance. (2026). Business Listings. "
+            "https://public.tableau.com/authoring/MusterTabelle/Blatt1#1\n"
         )
         with tempfile.TemporaryDirectory() as tmp:
             txt_pfad = os.path.join(tmp, "quellen_test.txt")
@@ -915,11 +995,11 @@ class TestSchriftartenFormateUndOfflineTypst(unittest.TestCase):
             self.assertNotIn("Literaturverzeichnis", typst_aus)
             self.assertNotIn("References", typst_aus)
             self.assertIn("#render_section_heading([Sources]", typst_aus)
-            self.assertIn("City of Los Angeles Office of Finance. (2026). Listing of Active Businesses.", typst_aus)
+            self.assertIn("Office of Finance. (2026). Business Listings.", typst_aus)
             self.assertIn('#link("https://example.org/uebersicht")[', typst_aus)
             self.assertIn('#link("https://example.org/bericht")[Bericht]', typst_aus)
             self.assertIn('#link("https://example.org/isoliert")[', typst_aus)
-            self.assertIn('#link("https://public.tableau.com/authoring/Group7Tableau/Blatt1#1")[', typst_aus)
+            self.assertIn('#link("https://public.tableau.com/authoring/MusterTabelle/Blatt1#1")[', typst_aus)
 
             pdf_pfad = os.path.join(tmp, "ohne_lit.pdf")
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -930,7 +1010,7 @@ class TestSchriftartenFormateUndOfflineTypst(unittest.TestCase):
             with open(pdf_pfad, "rb") as f:
                 pdf_bytes = f.read()
             self.assertIn(b"https://example.org/isoliert", pdf_bytes)
-            self.assertIn(b"https://public.tableau.com/authoring/Group7Tableau/Blatt1#1", pdf_bytes)
+            self.assertIn(b"https://public.tableau.com/authoring/MusterTabelle/Blatt1#1", pdf_bytes)
 
     def test_absatzabstaende_und_einzuege_inkl_literaturverzeichnis(self):
         text_leerzeilen = (
@@ -1021,12 +1101,12 @@ class TestSchriftartenFormateUndOfflineTypst(unittest.TestCase):
 
     def test_gruppierte_beschriftung_ohne_abstaende_ueber_alle_formate_ausser_apa(self):
         text = (
-            "Los Angeles Restaurant Location\n"
-            "Group 7: Aby Tibesar-Magassa, Jonathan Klatchko, Ralph Huizar\n"
-            "BUS-256 Business Analytics 1\n"
-            "Professor Jeff Bajah\n"
+            "Projektbericht Restaurantstandorte\n"
+            "Team 7: Anna Schmidt, Max Mustermann, Lisa Weber\n"
+            "Kurs 101 Datenanalyse 1\n"
+            "Professor Martin Wagner\n"
             "06.12.26\n\n"
-            "Target Audience, Decisions & Recommendations\n\n"
+            "Zielpublikum, Entscheidungen & Empfehlungen\n\n"
             "Dies ist ein regulärer Absatz mit zwei Sätzen. Er darf nicht als Beschriftung gelten.\n"
         )
         with tempfile.TemporaryDirectory() as tmp:
@@ -1040,11 +1120,11 @@ class TestSchriftartenFormateUndOfflineTypst(unittest.TestCase):
                     self.assertNotIn("06.12.26\n  ]", src)
                     continue
                 self.assertIn('#text(style: "italic", fill: rgb("#000000"))[', src, f"Gruppierung fehlt in '{fmt}'")
-                self.assertIn("Los Angeles Restaurant Location #linebreak()", src, f"Zeilenumbruch fehlt in '{fmt}'")
+                self.assertIn("Projektbericht Restaurantstandorte #linebreak()", src, f"Zeilenumbruch fehlt in '{fmt}'")
                 self.assertIn("06.12.26", src, f"Datum in Gruppe fehlt in '{fmt}'")
-                self.assertNotIn("render_section_heading([Los Angeles Restaurant Location]", src, f"Darf keine Überschrift sein in '{fmt}'")
-                self.assertNotIn("render_section_heading([BUS-256 Business Analytics 1]", src, f"Darf keine Überschrift sein in '{fmt}'")
-                self.assertIn("render_section_heading([Target Audience, Decisions & Recommendations]", src, f"Echte Überschrift fehlt in '{fmt}'")
+                self.assertNotIn("render_section_heading([Projektbericht Restaurantstandorte]", src, f"Darf keine Überschrift sein in '{fmt}'")
+                self.assertNotIn("render_section_heading([Kurs 101 Datenanalyse 1]", src, f"Darf keine Überschrift sein in '{fmt}'")
+                self.assertIn("render_section_heading([Zielpublikum, Entscheidungen & Empfehlungen]", src, f"Echte Überschrift fehlt in '{fmt}'")
 
     def test_automatische_schriftinstallation_laedt_fehlende_schriften(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1124,20 +1204,20 @@ class TestSchriftartenFormateUndOfflineTypst(unittest.TestCase):
             "First analytical paragraph without indentation. It contains two English sentences for clean body typography.\n"
             "\tSecond indented paragraph with enough English words across the columns. This tests alignment consistently.\n\n"
             "Sources\n\n"
-            "https://data.lacity.org/Administration-Finance/Listing-of-Active-Businesses/6rrh-rzua/about_data\n"
-            "https://public.tableau.com/authoring/Group7Tableau/Blatt1#1\n"
+            "https://data.example.org/statistics/Business-Listings/6rrh-rzua/about_data\n"
+            "https://public.tableau.com/authoring/MusterTabelle/Blatt1#1\n"
         )
         fake_meta = {
-            "https://data.lacity.org/Administration-Finance/Listing-of-Active-Businesses/6rrh-rzua/about_data": {
+            "https://data.example.org/statistics/Business-Listings/6rrh-rzua/about_data": {
                 "author": "Office of Finance",
                 "year": "2026",
-                "title": "Listing of Active Businesses",
-                "source": "Data.lacity.org",
+                "title": "Business Listings Overview",
+                "source": "Data.example.org",
             },
-            "https://public.tableau.com/authoring/Group7Tableau/Blatt1#1": {
-                "author": "K, J.",
+            "https://public.tableau.com/authoring/MusterTabelle/Blatt1#1": {
+                "author": "M, E.",
                 "year": "2026",
-                "title": "Group7Tableau: Location Overview",
+                "title": "MusterTabelle: Standortansicht",
                 "source": "Tableau Public",
             },
         }
@@ -1226,13 +1306,13 @@ class TestWebMetadatenUndZitate(unittest.TestCase):
     """Prüft Plattform-Adapter, HTML-/JSON-LD-Parser, Web-PDF-Erkennung und APA-Autorenformatierung."""
 
     def test_autoren_organisationen_und_initialen_reihenfolge(self):
-        self.assertEqual(autorenname_nach_apa("Romo, A. J."), "Romo, A. J.")
-        self.assertEqual(autorenname_nach_apa("Jonathan Klatchko"), "Klatchko, J.")
+        self.assertEqual(autorenname_nach_apa("Muster, A. J."), "Muster, A. J.")
+        self.assertEqual(autorenname_nach_apa("Max Mustermann"), "Mustermann, M.")
         self.assertTrue(ist_organisationsname("Office of Finance"))
         self.assertTrue(ist_organisationsname("Robert Koch-Institut"))
         self.assertEqual(
-            autoren_eintraege_nach_apa([("Office of Finance", True), ("Tony Briscoe", False)]),
-            "Office of Finance & Briscoe, T.",
+            autoren_eintraege_nach_apa([("Office of Finance", True), ("Alex Berger", False)]),
+            "Office of Finance & Berger, A.",
         )
 
         viele = [(f"Nachname{i}, A.", False) for i in range(10)]
@@ -1250,37 +1330,50 @@ class TestWebMetadatenUndZitate(unittest.TestCase):
         self.assertTrue(ist_generischer_titel("Tableau"))
         self.assertTrue(ist_generischer_titel("About data"))
         self.assertTrue(ist_generischer_titel("Experience"))
-        self.assertFalse(ist_generischer_titel("Listing of Active Businesses"))
+        self.assertFalse(ist_generischer_titel("Business Listings"))
 
         geparst = urllib.parse.urlparse(
-            "https://data.lacity.org/Administration-Finance/Listing-of-Active-Businesses/6rrh-rzua/about_data"
+            "https://data.example.org/statistics/Business-Listings/6rrh-rzua/about_data"
         )
         self.assertEqual(
-            titel_aus_url_pfad(geparst, "data.lacity.org"),
-            "Listing of Active Businesses",
+            titel_aus_url_pfad(geparst, "data.example.org"),
+            "Business Listings",
         )
+
+    def test_markdown_syntax_in_quellenangaben_wird_bereinigt(self):
+        with mock.patch("module.zitate.link_untersuchen", return_value=None):
+            link_quelle = zitat_nach_apa7(
+                "[Analyse der Wirkstoffprüfung](https://example.org/bericht)"
+            )
+        self.assertIn("_Analyse der Wirkstoffprüfung._", link_quelle["formatted"])
+        self.assertIn("https://example.org/bericht", link_quelle["formatted"])
+        self.assertNotIn("[Analyse", link_quelle["formatted"])
+        self.assertNotIn("](https", link_quelle["formatted"])
+
+        betont = zitat_nach_apa7("**Muster, A. (2023).** _Werk der Beispiele._")
+        self.assertEqual(betont["formatted"], "Muster, A. (2023). _Werk der Beispiele._")
 
     def test_html_parser_ignoriert_skripte_noscript_url_autoren_und_nutzt_graph(self):
         html = (
             "<html><head>"
-            '<meta content="Los Angeles Times" property="og:site_name">'
-            '<meta property="article:author" content="https://www.latimes.com/people/tony-briscoe">'
+            '<meta content="Beispiel Zeitung" property="og:site_name">'
+            '<meta property="article:author" content="https://www.beispiel-zeitung.example/people/alex-berger">'
             '<script>var epoch = "1970-01-01";</script>'
             '<noscript>Notice from December 1, 2016: browser unsupported.</noscript>'
             '<script type="application/ld+json">'
             '{"@context":"https://schema.org","@graph":[{"@type":"BreadcrumbList","itemListElement":[]},'
             '{"@type":"NewsArticle","headline":"Sauberer Artikel &amp; Analyse",'
             '"datePublished":"2023-02-10T12:00:00Z",'
-            '"author":[{"@type":"Person","name":"Tony Briscoe"},{"@type":"Organization","name":"Office of Finance"}]}]}'
+            '"author":[{"@type":"Person","name":"Alex Berger"},{"@type":"Organization","name":"Office of Finance"}]}]}'
             "</script></head><body>"
             "<footer>Stand 2099</footer>"
             "<p>From January 1, 2098 providing age will apply.</p>"
             "</body></html>"
         )
-        meta = _html_metadaten_extrahieren(html, "https://www.latimes.com/story/test", "latimes.com", {})
+        meta = _html_metadaten_extrahieren(html, "https://www.beispiel-zeitung.example/story/test", "beispiel-zeitung.example", {})
         self.assertEqual(meta["titel"], "Sauberer Artikel & Analyse")
         self.assertEqual(meta["jahr"], "2023")
-        self.assertEqual(meta["autoren_str"], "Briscoe, T. & Office of Finance")
+        self.assertEqual(meta["autoren_str"], "Berger, A. & Office of Finance")
         self.assertNotIn("https://", meta["autoren_str"])
 
     def test_plattform_adapter_und_veralteter_cache_werden_korrekt_aufgeloest(self):
@@ -1305,32 +1398,32 @@ class TestWebMetadatenUndZitate(unittest.TestCase):
             u = getattr(req, "full_url", str(req))
             if "/api/views/6rrh-rzua.json" in u:
                 return _fake_antwort({
-                    "name": "Listing of Active Businesses",
+                    "name": "Business Listings",
                     "attribution": "Office of Finance",
                     "publicationDate": 1794762537,
                 })
-            if "/profile/api/single_workbook/Group7Tableau" in u:
+            if "/profile/api/single_workbook/MusterTabelle" in u:
                 return _fake_antwort({
-                    "title": "Group7Tableau",
-                    "defaultViewName": "Location Overview",
-                    "authorDisplayName": "J K",
+                    "title": "MusterTabelle",
+                    "defaultViewName": "Standortansicht",
+                    "authorDisplayName": "E M",
                     "lastPublishDate": 1796501856928,
                 })
             if "esummary.fcgi" in u:
                 return _fake_antwort({
                     "result": {
-                        "31150226": {
-                            "title": "Amipurimycin Study.",
+                        "12345678": {
+                            "title": "Beispielstudie zur Wirkstoffprüfung.",
                             "pubdate": "2019 Sep 11",
-                            "fulljournalname": "Journal of the American Chemical Society",
-                            "authors": [{"name": "Romo AJ"}, {"name": "Shiraishi T"}],
+                            "fulljournalname": "Zeitschrift für Beispielmedizin",
+                            "authors": [{"name": "Mustermann AJ"}, {"name": "Beispiel T"}],
                         }
                     }
                 })
             if "de.wikipedia.org" in u:
                 return _fake_antwort(
                     '<html><head><script type="application/ld+json">'
-                    '{"@type":"Article","name":"Boyle Heights","dateModified":"2024-05-01T10:00:00Z",'
+                    '{"@type":"Article","name":"Beispielort","dateModified":"2024-05-01T10:00:00Z",'
                     '"author":{"@type":"Organization","name":"Autoren der Wikimedia-Projekte"}}'
                     "</script></head><body></body></html>",
                     content_type="text/html; charset=utf-8",
@@ -1342,14 +1435,14 @@ class TestWebMetadatenUndZitate(unittest.TestCase):
             with open(cache_datei, "w", encoding="utf-8") as f:
                 json.dump(
                     {
-                        "https://public.tableau.com/authoring/Group7Tableau/Blatt1#1": {
+                        "https://public.tableau.com/authoring/MusterTabelle/Blatt1#1": {
                             "author": "Public.tableau.com",
                             "year": "1970",
                             "title": "Tableau",
                             "source": "",
                         },
-                        "https://data.lacity.org/Administration-Finance/Listing-of-Active-Businesses/6rrh-rzua/about_data": {
-                            "author": "Data.lacity.org",
+                        "https://data.example.org/statistics/Business-Listings/6rrh-rzua/about_data": {
+                            "author": "Data.example.org",
                             "year": "2016",
                             "title": "About data",
                             "source": "",
@@ -1362,26 +1455,26 @@ class TestWebMetadatenUndZitate(unittest.TestCase):
                  mock.patch("module.zitate.urllib.request.urlopen", side_effect=_fake_urlopen), \
                  mock.patch("module.web_metadaten.urllib.request.urlopen", side_effect=_fake_urlopen):
                 socrata = link_untersuchen(
-                    "https://data.lacity.org/Administration-Finance/Listing-of-Active-Businesses/6rrh-rzua/about_data"
+                    "https://data.example.org/statistics/Business-Listings/6rrh-rzua/about_data"
                 )
                 self.assertEqual(socrata["v"], AKTUELLE_CACHE_VERSION)
                 self.assertEqual(socrata["author"], "Office of Finance")
                 self.assertEqual(socrata["year"], "2026")
-                self.assertEqual(socrata["title"], "Listing of Active Businesses")
+                self.assertEqual(socrata["title"], "Business Listings")
 
-                tableau = link_untersuchen("https://public.tableau.com/authoring/Group7Tableau/Blatt1#1")
-                self.assertEqual(tableau["author"], "K, J.")
+                tableau = link_untersuchen("https://public.tableau.com/authoring/MusterTabelle/Blatt1#1")
+                self.assertEqual(tableau["author"], "M, E.")
                 self.assertEqual(tableau["year"], "2026")
-                self.assertEqual(tableau["title"], "Group7Tableau: Location Overview")
+                self.assertEqual(tableau["title"], "MusterTabelle: Standortansicht")
                 self.assertEqual(tableau["source"], "Tableau Public")
 
-                pubmed = link_untersuchen("https://pubmed.ncbi.nlm.nih.gov/31150226/")
-                self.assertEqual(pubmed["author"], "Romo, A. J. & Shiraishi, T.")
+                pubmed = link_untersuchen("https://pubmed.ncbi.nlm.nih.gov/12345678/")
+                self.assertEqual(pubmed["author"], "Mustermann, A. J. & Beispiel, T.")
                 self.assertEqual(pubmed["year"], "2019")
-                self.assertEqual(pubmed["source"], "Journal of the American Chemical Society")
+                self.assertEqual(pubmed["source"], "Zeitschrift für Beispielmedizin")
 
-                wiki = zitat_nach_apa7("https://de.wikipedia.org/wiki/Boyle_Heights")
-                self.assertIn("Wikipedia. (2024). _Boyle Heights._", wiki["formatted"])
+                wiki = zitat_nach_apa7("https://de.wikipedia.org/wiki/Beispielort")
+                self.assertIn("Wikipedia. (2024). _Beispielort._", wiki["formatted"])
                 self.assertNotIn("der Wikimedia-Projekte", wiki["formatted"])
 
     def test_web_pdf_metadaten_werden_ausgelesen(self):

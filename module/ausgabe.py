@@ -45,7 +45,7 @@ def drucke_erfolg(quelldatei: str, ausgabedatei: str, formatname: str) -> None:
 def drucke_fehler(quelldatei: str, meldung: str, details: str = "") -> None:
     """Gibt eine sachliche Fehlermeldung auf stderr aus."""
     linie = _stil(trennlinie(), "\033[0;31m", sys.stderr)
-    titel = _stil("txt2pdf — Fehler", "\033[1;31m", sys.stderr)
+    titel = _stil("txt2pdf - Fehler", "\033[1;31m", sys.stderr)
     print(f"\n{titel}", file=sys.stderr)
     print(linie, file=sys.stderr)
     if quelldatei:

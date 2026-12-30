@@ -6,6 +6,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 from typing import Any, Dict, Optional, Tuple
 
 # Ermittelt den echten Programmordner unabhängig von Symlinks und Arbeitsverzeichnis.
@@ -97,7 +98,6 @@ class FormatProfil:
     einzug_bei_eingeruecktem_absatz: bool
     linkfarbe: str
     standardsprache: str
-    standard_autor: Optional[str]
     # Kopfbereich & Titel
     kopf_typ: str
     titelgroesse_offset_pt: float
@@ -147,7 +147,6 @@ FORMAT_PROFILE: Dict[str, FormatProfil] = {
         einzug_bei_eingeruecktem_absatz=True,
         linkfarbe="#0b57d0",
         standardsprache="de",
-        standard_autor=None,
         kopf_typ="bericht_links",
         titelgroesse_offset_pt=6.0,
         bildunterschrift_abzug_pt=1.5,
@@ -191,7 +190,6 @@ FORMAT_PROFILE: Dict[str, FormatProfil] = {
         einzug_bei_eingeruecktem_absatz=True,
         linkfarbe="#0b57d0",
         standardsprache="de",
-        standard_autor=None,
         kopf_typ="artikel_zentriert",
         titelgroesse_offset_pt=18.0,
         bildunterschrift_abzug_pt=1.5,
@@ -235,7 +233,6 @@ FORMAT_PROFILE: Dict[str, FormatProfil] = {
         einzug_bei_eingeruecktem_absatz=False,
         linkfarbe="#000000",
         standardsprache="en",
-        standard_autor="Jonathan Klatchko",
         kopf_typ="apa_titelseite",
         titelgroesse_offset_pt=0.0,
         bildunterschrift_abzug_pt=2.0,
@@ -293,13 +290,49 @@ def _einstellungen_lesen() -> Dict[str, Any]:
     return {}
 
 
+def atomar_text_schreiben(zielpfad: str, inhalt: str) -> None:
+    """Schreibt Text über eine eindeutige temporäre Datei atomar an den Zielpfad."""
+    verzeichnis = os.path.dirname(zielpfad) or "."
+    os.makedirs(verzeichnis, exist_ok=True)
+    dateiname = os.path.basename(zielpfad)
+    fd, temp_datei = tempfile.mkstemp(prefix=f".{dateiname}.", suffix=".tmp", dir=verzeichnis)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(inhalt)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temp_datei, zielpfad)
+    except Exception:
+        try:
+            os.remove(temp_datei)
+        except OSError:
+            pass
+        raise
+
+
+def atomar_bytes_schreiben(zielpfad: str, daten: bytes) -> None:
+    """Schreibt Binärdaten über eine eindeutige temporäre Datei atomar an den Zielpfad."""
+    verzeichnis = os.path.dirname(zielpfad) or "."
+    os.makedirs(verzeichnis, exist_ok=True)
+    dateiname = os.path.basename(zielpfad)
+    fd, temp_datei = tempfile.mkstemp(prefix=f".{dateiname}.", suffix=".tmp", dir=verzeichnis)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(daten)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temp_datei, zielpfad)
+    except Exception:
+        try:
+            os.remove(temp_datei)
+        except OSError:
+            pass
+        raise
+
+
 def _einstellungen_schreiben(daten: Dict[str, Any]) -> None:
     """Schreibt die JSON-Einstellungsdatei atomar."""
-    os.makedirs(os.path.dirname(EINSTELLUNGEN_DATEI), exist_ok=True)
-    temp_datei = f"{EINSTELLUNGEN_DATEI}.tmp"
-    with open(temp_datei, "w", encoding="utf-8") as f:
-        json.dump(daten, f, ensure_ascii=False, indent=2)
-    os.replace(temp_datei, EINSTELLUNGEN_DATEI)
+    atomar_text_schreiben(EINSTELLUNGEN_DATEI, json.dumps(daten, ensure_ascii=False, indent=2))
 
 
 def benutzer_format_namen_pruefen(roh: str) -> str:

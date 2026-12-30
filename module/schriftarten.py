@@ -4,7 +4,6 @@
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import io
 import os
-import shutil
 import subprocess
 import tarfile
 from typing import Dict, List, Optional, Set, Tuple
@@ -12,7 +11,13 @@ import urllib.parse
 import urllib.request
 
 from .ausgabe import drucke_hinweis, drucke_warnung
-from .konfiguration import FORMAT_PROFILE, SCHRIFTARTEN_ORDNER, STANDARD_FORMAT, format_namen_normalisieren
+from .konfiguration import (
+    FORMAT_PROFILE,
+    SCHRIFTARTEN_ORDNER,
+    STANDARD_FORMAT,
+    atomar_bytes_schreiben,
+    format_namen_normalisieren,
+)
 
 GOOGLE_FONTS_BASIS = "https://raw.githubusercontent.com/google/fonts/main"
 
@@ -370,7 +375,10 @@ def _normalisiere_schluessel(text: str) -> str:
 
 def verfuegbare_typst_schriften() -> Set[str]:
     """Ermittelt alle für Typst aktuell erreichbaren Schriftfamilien."""
-    typst_prog = shutil.which("typst")
+    # Lokaler Import vermeidet einen Zirkelimport mit typst_ausfuehrung.
+    from .typst_ausfuehrung import typst_programm_finden
+
+    typst_prog = typst_programm_finden()
     if not typst_prog:
         return set()
     befehl = [typst_prog, "fonts"]
@@ -445,17 +453,13 @@ def fehlende_schriften_ermitteln() -> List[Tuple[str, str, str, str]]:
 
 def _atomar_schreiben(zielpfad: str, daten: bytes) -> None:
     """Schreibt Schriftdaten atomar über eine temporäre Datei an den Zielpfad."""
-    os.makedirs(os.path.dirname(zielpfad), exist_ok=True)
-    temp_pfad = f"{zielpfad}.tmp"
-    with open(temp_pfad, "wb") as aus:
-        aus.write(daten)
-    os.replace(temp_pfad, zielpfad)
+    atomar_bytes_schreiben(zielpfad, daten)
 
 
 def _archiv_schriften_laden(archiv_url: str, ziele: Dict[str, str]) -> int:
     """Lädt ein .tar.gz-Schriftarchiv herunter und entpackt die benötigten Schriftdateien."""
     anfrage = urllib.request.Request(archiv_url, headers={"User-Agent": "txt2pdf/2.0"})
-    with urllib.request.urlopen(anfrage, timeout=30) as antwort:
+    with urllib.request.urlopen(anfrage, timeout=15) as antwort:
         archiv_daten = antwort.read()
 
     verbleibend = dict(ziele)
@@ -504,9 +508,9 @@ def schriften_herunterladen(still: bool = False) -> bool:
     def _datei_laden(eintrag_aufgabe: Tuple[str, str, str]) -> str:
         url, zielpfad, dateiname = eintrag_aufgabe
         anfrage = urllib.request.Request(url, headers={"User-Agent": "txt2pdf/2.0"})
-        with urllib.request.urlopen(anfrage, timeout=20) as antwort:
+        with urllib.request.urlopen(anfrage, timeout=15) as antwort:
             daten = antwort.read()
-        _atomar_schreiben(zielpfad, daten)
+        atomar_bytes_schreiben(zielpfad, daten)
         return dateiname
 
     if einzel_aufgaben:

@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """Aufbau des vollständigen Typst-Quelltextes für alle Formate anhand von FormatProfil."""
 
+import datetime
 import os
 import re
-import time
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from .konfiguration import (
     RAND_VORGABEN,
@@ -37,13 +37,63 @@ def _raender_aufloesen(profil: FormatProfil, raender_arg: Optional[str]) -> Tupl
     return profil.rand_x, profil.rand_y
 
 
+_SPRACH_BESCHRIFTUNGEN: Dict[str, Tuple[str, str, str, str]] = {
+    "de": ("Literaturverzeichnis", "Seite", "von", "VON "),
+    "en": ("References", "Page", "of", "BY "),
+    "es": ("Referencias", "Página", "de", "POR "),
+    "fr": ("Références", "Page", "sur", "PAR "),
+    "it": ("Riferimenti", "Pagina", "di", "DI "),
+    "pt": ("Referências", "Página", "de", "POR "),
+    "nl": ("Literatuurlijst", "Pagina", "van", "DOOR "),
+    "ca": ("Referències", "Pàgina", "de", "PER "),
+    "gl": ("Referencias", "Páxina", "de", "POR "),
+    "eu": ("Erreferentziak", "Orrialdea", "/", "EGILEA "),
+    "nb": ("Referanser", "Side", "av", "AV "),
+    "nn": ("Referansar", "Side", "av", "AV "),
+    "no": ("Referanser", "Side", "av", "AV "),
+    "sv": ("Referenser", "Sida", "av", "AV "),
+    "fi": ("Lähteet", "Sivu", "/", "TEKIJÄ "),
+    "da": ("Referencer", "Side", "af", "AF "),
+    "tr": ("Kaynakça", "Sayfa", "/", "YAZAN "),
+    "cs": ("Literatura", "Strana", "z", "OD "),
+    "sk": ("Literatúra", "Strana", "z", "OD "),
+    "dsb": ("Literatura", "Bok", "z", "WÓD "),
+    "hsb": ("Literatura", "Strona", "z", "WOT "),
+    "pl": ("Bibliografia", "Strona", "z", "AUTOR "),
+    "ro": ("Bibliografie", "Pagina", "din", "DE "),
+    "hu": ("Irodalomjegyzék", "Oldal", "/", "SZERZŐ "),
+    "hr": ("Literatura", "Stranica", "od", "AUTOR "),
+    "sr": ("Литература", "Страница", "од", "АУТОР "),
+    "bg": ("Литература", "Страница", "от", "ОТ "),
+    "ru": ("Литература", "Страница", "из", "АВТОР "),
+    "uk": ("Література", "Сторінка", "з", "АВТОР "),
+    "be": ("Літаратура", "Старонка", "з", "АЎТАР "),
+}
+
+_ENGLISCHE_MONATE = (
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+)
+
+
+def _apa_standard_datum() -> str:
+    """Liefert das aktuelle Datum im APA-Format unabhängig von der System-Locale."""
+    heute = datetime.date.today()
+    return f"{_ENGLISCHE_MONATE[heute.month - 1]} {heute.day}, {heute.year}"
+
+
 def _sprach_beschriftungen(sprache: str) -> Tuple[str, str, str, str]:
     """Liefert sprachabhängige Standardtexte für Verzeichnis, Seitenzahl und Autorpräfix."""
-    if sprache == "es":
-        return "Referencias", "Página", "de", "POR "
-    if sprache == "en":
-        return "References", "Page", "of", "BY "
-    return "Literaturverzeichnis", "Seite", "von", "VON "
+    return _SPRACH_BESCHRIFTUNGEN.get(sprache, _SPRACH_BESCHRIFTUNGEN["de"])
+
+
+def _build_block(literatur_typst: str, eigene_seite: bool) -> str:
+    """Fügt das Literaturverzeichnis mit oder ohne Seitenumbruch an den Textkörper an."""
+    if not literatur_typst:
+        return ""
+    if eigene_seite:
+        return f"\n#pagebreak()\n{literatur_typst}"
+    return f"\n{literatur_typst}"
 
 
 def _abschnitt_ueberschrift_makro(
@@ -96,7 +146,8 @@ def _kopfbereich_typst_erstellen(
         autor_block = ""
         if dok_autor:
             sauber_a = dok_autor.strip()
-            if not any(sauber_a.upper().startswith(p) for p in ("VON ", "BY ", "POR ")):
+            bekannte_praefixe = {w[3].strip().upper() for w in _SPRACH_BESCHRIFTUNGEN.values() if w[3].strip()}
+            if not any(sauber_a.upper().startswith(p + " ") for p in bekannte_praefixe):
                 sauber_a = f"{autor_praefix}{sauber_a}"
             sauber_a = anfuehrungszeichen_typografisch(sauber_a, sprache=effektive_sprache).upper()
             autor_block = (
@@ -191,16 +242,19 @@ def _inhalt_vorbereiten(
     with open(abs_eingabe, "r", encoding="utf-8", errors="replace") as f:
         rohtext = f.read()
 
-    standard_datum = time.strftime("%B %d, %Y") if profil.kopf_typ == "apa_titelseite" else None
+    standard_datum = _apa_standard_datum() if profil.kopf_typ == "apa_titelseite" else None
     gefundener_titel, gefundener_autor, gefundenes_datum, koerper_zeilen = metadatenvorspann_trennen(
         rohtext,
-        standard_autor=autor,
-        standard_datum=datum,
+        vorgabe_autor=autor,
+        vorgabe_datum=datum,
         bekannter_titel=vorgabe_titel,
     )
 
-    ziel_autor = autor or datei_autor or gefundener_autor or profil.standard_autor
-    dok_datum = datum or gefundenes_datum or standard_datum
+    # metadatenvorspann_trennen liefert bereits den endgültigen Autor und das endgültige Datum
+    ziel_autor = gefundener_autor or datei_autor
+    dok_datum = gefundenes_datum
+    if standard_datum is not None and not dok_datum:
+        dok_datum = standard_datum
     dok_titel, dok_autor = titel_und_autor_bereinigen(vorgabe_titel, ziel_autor, ersatz_autor=datei_autor)
 
     roh_zeilen_orig = rohtext.splitlines()
@@ -267,7 +321,8 @@ def _apa_typst_bauen(
     literatur_typst: str,
 ) -> str:
     """Baut das APA-7-Dokument auf Basis des übergebenen Profils und eventueller Anpassungen."""
-    apa_quellen = f"\n#pagebreak()\n{literatur_typst}" if literatur_typst else ""
+    apa_quellen = _build_block(literatur_typst, profil.bib_eigene_seite)
+    spalten_direktive = f"#set columns(gutter: {profil.spaltensteg})\n" if profil.spalten > 1 else ""
     makro_block = _abschnitt_ueberschrift_makro(schriftgroesse_str, profil.zeilenabstand, ", first-line-indent: 0pt")
 
     kosten_direktive, zeilenumbruch_direktive = typst_umbruch_parameter(end_blocksatz, end_silbentrennung)
@@ -288,11 +343,12 @@ def _apa_typst_bauen(
 #set page(
   paper: "{profil.papier}",
   margin: (x: {margin_x}, top: {margin_y}, bottom: {margin_y}),
+  columns: {profil.spalten},
   header: context [
     #align(right)[#text(font: {schrift_angabe}, size: {schriftgroesse_str})[#counter(page).display()]]
   ]
 )
-#set text(
+{spalten_direktive}#set text(
   font: {schrift_angabe},
   size: {schriftgroesse_str},
   weight: "regular",
@@ -322,8 +378,6 @@ def _apa_typst_bauen(
   #text(weight: "bold", hyphenate: false)[{typst_maskieren(dok_titel, sprache=effektive_sprache)}]
   #v(24pt)
   #text()[{typst_maskieren(dok_autor or "", sprache=effektive_sprache)}]
-  #linebreak()
-  #text()[California Lutheran University]
   #linebreak()
   #text()[{typst_maskieren(dok_datum or "", sprache=effektive_sprache)}]
 ]
@@ -380,6 +434,7 @@ def _standard_typst_bauen(
     kosten_direktive, zeilenumbruch_direktive = typst_umbruch_parameter(end_blocksatz, end_silbentrennung)
     wortabstand_grenzen = f"\n  {TYPST_BLOCKSATZ_LIMITS}," if end_blocksatz else ""
     makro_block = _abschnitt_ueberschrift_makro(schriftgroesse_str, profil.zeilenabstand)
+    literatur_block = _build_block(literatur_typst, profil.bib_eigene_seite)
 
     return f"""#import "@preview/droplet:0.3.1": dropcap
 
@@ -434,8 +489,7 @@ def _standard_typst_bauen(
 
 {kopfbox}
 {koerper_text}
-
-{literatur_typst}
+{literatur_block}
 """
 
 
@@ -502,10 +556,7 @@ def dokument_typst_erzeugen(
 
     margin_x, margin_y = _raender_aufloesen(profil, eff_raender)
     standard_bib_titel, seite_wort, von_wort, autor_praefix = _sprach_beschriftungen(effektive_sprache)
-    if profil.kopf_typ == "apa_titelseite":
-        end_bib_titel = bib_ueberschrift or ("References" if effektive_sprache == "en" else standard_bib_titel)
-    else:
-        end_bib_titel = bib_ueberschrift or standard_bib_titel
+    end_bib_titel = bib_ueberschrift or standard_bib_titel
 
     if eff_silbentrennung is not None:
         end_silbentrennung = bool(eff_silbentrennung)

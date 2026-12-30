@@ -6,7 +6,7 @@ Kommandozeilenwerkzeug zur typografischen Umwandlung von Text- und Markdown-Date
 
 - **Drei klare Formate:** Zweispaltiger Bericht (`-BR`, Standard), dreispaltiger Artikel (`-ATK`) und APA-7-Bericht (`-APA`).
 - **35 mitgelieferte Schriftfamilien:** Alle Schriftarten liegen direkt unter `Schriftarten/` bei und werden über `--font-path` ohne Systeminstallation eingebunden. Klassische Schriftnamen wie *Times New Roman*, *Garamond*, *Futura*, *Baskerville*, *Didot*, *Bodoni*, *Optima* oder *Helvetica Neue* werden automatisch auf das jeweilige quelloffene Gegenstück abgebildet. Fehlende Schriftdateien lassen sich über `--schriften-laden` nachladen.
-- **Offline-fähig:** Das Typst-Paket `@preview/droplet:0.3.1` für Großinitiale liegt lokal unter `pakete/` vor.
+- **Offline-fähig:** Das Typst-Paket `@preview/droplet:0.3.1` für Großinitiale liegt lokal unter `pakete/` vor, die Schriftfamilien liegen unter `Schriftarten/`. Nur das Nachladen fehlender Schriftdateien und die Metadatenabfrage externer Quellen benötigen eine Internetverbindung.
 - **Automatische Quellenauflösung:** URLs, DOIs, ISBNs und Literaturangaben werden im APA-7-Format aufgelöst, alphabetisch sortiert und lokal zwischengespeichert.
 - **Fehlertolerante Bildverarbeitung:** Nicht gefundene Bildpfade werden mit einem Hinweis übersprungen, ohne die PDF-Erzeugung abzubrechen.
 
@@ -39,7 +39,7 @@ Das Installationsskript prüft Python 3 und Typst, legt eine Verknüpfung unter 
 txt2pdf <OPTIONEN> <DATEI>
 ```
 
-Ohne explizite Formatangabe nutzt `txt2pdf` das gespeicherte Standardformat (werkseitig `-BR`).
+Ohne explizite Formatangabe nutzt `txt2pdf` das gespeicherte Standardformat (werkseitig `-BR`). Als Eingabe sind einzelne Dateien, mehrere Dateien oder Wildcard-Muster wie `*.txt` möglich. Wildcards werden programmintern aufgelöst, die Treffer alphabetisch sortiert und nacheinander umgewandelt. Ein Muster ohne Treffer führt zu einem Fehlerstatus. Die Option `-o` ist nur bei einer einzelnen Datei zulässig.
 
 ### Formate
 
@@ -103,13 +103,13 @@ txt2pdf --standardformat-setzen -meinartikel
 
 ## Voraussetzungen des Eingabeformats
 
-- **Dateityp und Kodierung:** Ausschließlich `.txt` oder `.md` in UTF-8. Andere Formate und Verzeichnisse werden abgewiesen.
-- **Titel, Autor und Datum:** Werden automatisch aus dem Dateinamen (z. B. `Titel - Autor (DE).txt`, Unterstriche werden zu Leerzeichen) oder aus den ersten Zeilen des Dokuments (`Titel:`, `Autor:`, Datumszeile) erkannt und lassen sich über `-t`, `-a`, `-d` überschreiben.
+- **Dateityp und Kodierung:** Ausschließlich `.txt` oder `.md` in UTF-8. Andere Formate und Verzeichnisse werden abgewiesen. Wildcard-Muster berücksichtigen nur passende `.txt`- und `.md`-Dateien.
+- **Titel, Autor und Datum:** Titel und Autor werden automatisch aus dem Dateinamen (z. B. `Titel - Autor (DE).txt`, Unterstriche werden zu Leerzeichen) oder aus den ersten Zeilen des Dokuments (`Titel:`, `Autor:`) erkannt. Das Datum wird aus einer Datumszeile im Dokument übernommen; im APA-Format wird andernfalls das aktuelle Datum gesetzt. Alle Angaben lassen sich über `-t`, `-a`, `-d` überschreiben.
 - **Überschriften:** Werden über einen kurzen, alleinstehenden Satz ohne Einzug erkannt. Mehrere direkte einzeilige Kurzzeilen ohne Leerzeile dazwischen werden in `-BR` und `-ATK` kursiv als Metadatenblock gruppiert.
 - **Absätze:** Leerzeilen trennen Absätze mit vertikalem Abstand; Zeilen mit führendem Tabulator oder Leerzeichen erzeugen einen Erstzeileneinzug.
 - **Auszeichnungen und Struktur:** `**fett**`, `*kursiv*` / `_kursiv_`, `` `Code` ``, `~~durchgestrichen~~`, `[Text](URL)`, `> Blockzitat`, `-` / `1.` Listen, `---` Trennlinien sowie Markdown-Tabellen.
 - **Bilder:** Lokaler oder relativer Dateipfad in einer eigenen Zeile oder `![Beschreibung](pfad.png)`. Folgt direkt darunter eine kurze Erläuterung (oder eine Zeile mit `Abbildung`/`Figure`/`Quelle`), wird sie als Bildunterschrift gesetzt.
-- **Quellen und Literaturverzeichnis:** HTTP/HTTPS-URLs, DOIs (`doi:10...`), ISBN-10/ISBN-13 sowie Abschnitte unter `Quellen`, `Literatur`, `Literaturverzeichnis`, `References`, `Sources` oder `Bibliography` werden automatisch ins APA-7-Literaturverzeichnis aufgenommen (mit `-L` abschaltbar).
+- **Quellen und Literaturverzeichnis:** HTTP/HTTPS-URLs sowie DOIs (mit `doi:`-Präfix oder als reine DOI wie `10.1234/beispiel`) werden auch im Fließtext erkannt. Eigenständige Quellzeilen mit URLs, DOIs oder ISBN-10/ISBN-13 sowie Abschnitte unter `Quellen`, `Literatur`, `Literaturverzeichnis`, `References`, `Sources` oder `Bibliography` werden automatisch ins APA-7-Literaturverzeichnis aufgenommen (mit `-L` abschaltbar).
 
 ## Aufbau für Entwickler
 

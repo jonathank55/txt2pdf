@@ -46,7 +46,7 @@ _ORGANISATIONS_WOERTER = {
     "organization", "organisation", "agency", "agentur", "bureau", "behörde",
     "commission", "kommission", "council", "board", "committee", "ausschuss",
     "center", "centre", "zentrum", "bank", "gmbh", "inc", "llc", "ltd", "corp",
-    "press", "verlag", "zeitung", "times", "post", "news", "media", "opendata",
+    "press", "verlag", "zeitung", "opendata",
     "finance", "treasury", "government", "regierung", "senat", "parlament",
     "bundestag", "wikipedia", "wikimedia", "tableau", "arcgis", "esri",
     "github", "youtube", "rki", "who", "ipcc", "unesco", "unicef", "oecd",
@@ -86,6 +86,11 @@ def jahr_aus_wert(
     if wert is None or isinstance(wert, bool):
         return ""
     obergrenze = max_jahr if max_jahr is not None else _aktuelles_jahr()
+
+    # Reine Jahreszahlen (auch als Ganzzahl) direkt übernehmen
+    if isinstance(wert, (int, float)):
+        if float(wert).is_integer() and min_jahr <= int(wert) <= obergrenze:
+            return str(int(wert))
 
     # Numerischer Unix-Zeitstempel (Sekunden oder Millisekunden)
     if isinstance(wert, (int, float)) or (isinstance(wert, str) and re.fullmatch(r"\d{9,14}", wert.strip())):
@@ -223,8 +228,8 @@ class _HtmlMetadatenParser(HTMLParser):
         self.times: List[Tuple[str, str]] = []
         self.sichtbarer_text_teile: List[str] = []
 
-        self._ignoriere_tiefe = 0
-        self._text_versteckt_tiefe = 0
+        self._offene_ignorierungen: List[str] = []
+        self._offene_versteckte: List[str] = []
         self._in_title = False
         self._title_puffer: List[str] = []
         self._in_json_ld = False
@@ -236,9 +241,21 @@ class _HtmlMetadatenParser(HTMLParser):
         self._time_puffer: List[str] = []
         self._text_zeichen = 0
 
+    @staticmethod
+    def _vom_stapel_entfernen(stapel: List[str], tag: str) -> None:
+        for idx in range(len(stapel) - 1, -1, -1):
+            if stapel[idx] == tag:
+                del stapel[idx]
+                return
+
     def handle_starttag(self, tag: str, attrs: List[Tuple[str, Optional[str]]]) -> None:
         t = tag.lower()
         attr_map = {k.lower(): (v or "") for k, v in attrs if k}
+
+        if self._offene_ignorierungen:
+            if t in ("script", "style", "noscript", "template", "svg"):
+                self._offene_ignorierungen.append(t)
+            return
 
         if t == "meta":
             inhalt = unescape(attr_map.get("content", "")).strip()
@@ -264,26 +281,24 @@ class _HtmlMetadatenParser(HTMLParser):
                 self._in_json_ld = True
                 self._json_ld_puffer = []
             else:
-                self._ignoriere_tiefe += 1
+                self._offene_ignorierungen.append("script")
             return
 
         if t in ("style", "noscript", "template", "svg"):
-            self._ignoriere_tiefe += 1
+            self._offene_ignorierungen.append(t)
             return
 
         if t in ("nav", "footer", "aside"):
-            self._text_versteckt_tiefe += 1
-
-        if self._ignoriere_tiefe > 0:
+            self._offene_versteckte.append(t)
             return
 
         if t == "title" and not self.title:
             self._in_title = True
             self._title_puffer = []
-        elif t == "h1" and self._text_versteckt_tiefe == 0 and len(self.h1_kandidaten) < 4:
+        elif t == "h1" and not self._offene_versteckte and len(self.h1_kandidaten) < 4:
             self._in_h1 = True
             self._h1_puffer = []
-        elif t == "time" and self._text_versteckt_tiefe == 0:
+        elif t == "time" and not self._offene_versteckte:
             self._in_time = True
             self._time_dt = attr_map.get("datetime", "").strip()
             self._time_puffer = []
@@ -295,17 +310,17 @@ class _HtmlMetadatenParser(HTMLParser):
                 self.json_ld_bloecke.append("".join(self._json_ld_puffer))
                 self._in_json_ld = False
                 self._json_ld_puffer = []
-            elif self._ignoriere_tiefe > 0:
-                self._ignoriere_tiefe -= 1
+            else:
+                self._vom_stapel_entfernen(self._offene_ignorierungen, "script")
             return
 
         if t in ("style", "noscript", "template", "svg"):
-            if self._ignoriere_tiefe > 0:
-                self._ignoriere_tiefe -= 1
+            self._vom_stapel_entfernen(self._offene_ignorierungen, t)
             return
 
-        if t in ("nav", "footer", "aside") and self._text_versteckt_tiefe > 0:
-            self._text_versteckt_tiefe -= 1
+        if t in ("nav", "footer", "aside"):
+            self._vom_stapel_entfernen(self._offene_versteckte, t)
+            return
 
         if t == "title" and self._in_title:
             self.title = unescape("".join(self._title_puffer)).strip()
@@ -329,7 +344,7 @@ class _HtmlMetadatenParser(HTMLParser):
         if self._in_json_ld:
             self._json_ld_puffer.append(data)
             return
-        if self._ignoriere_tiefe > 0:
+        if self._offene_ignorierungen:
             return
         if self._in_title:
             self._title_puffer.append(data)
@@ -337,7 +352,7 @@ class _HtmlMetadatenParser(HTMLParser):
             self._h1_puffer.append(data)
         if self._in_time:
             self._time_puffer.append(data)
-        if self._text_versteckt_tiefe == 0 and self._text_zeichen < 25000:
+        if not self._offene_versteckte and self._text_zeichen < 25000:
             bereinigt = re.sub(r"\s+", " ", unescape(data)).strip()
             if bereinigt:
                 self.sichtbarer_text_teile.append(bereinigt)
@@ -673,7 +688,7 @@ def _pubmed_metadaten(geparst: urllib.parse.ParseResult, timeout: float) -> Opti
         roh_a = str(a_obj.get("name") or "").strip()
         if not roh_a:
             continue
-        # PubMed nutzt "Nachname INITIALEN" (z. B. "Romo AJ") -> in "Nachname, I." für APA wandeln
+        # PubMed nutzt "Nachname INITIALEN" (z. B. "Mustermann AJ") -> in "Nachname, I." für APA wandeln
         m_pm = re.fullmatch(r"(.+?)\s+([A-Z]{1,3})", roh_a)
         if m_pm:
             nachname = m_pm.group(1).strip()
@@ -895,13 +910,13 @@ def titel_von_plattform_zusatz_bereinigen(titel: str, seitenname: str, domain: s
     if not ergebnis:
         return ""
     if seitenname and ergebnis.lower() != seitenname.lower():
-        ergebnis = re.sub(r"\s*[\-|–—|·•]\s*" + re.escape(seitenname) + r".*$", "", ergebnis, flags=re.I).strip()
+        ergebnis = re.sub(r"\s*[-–—|·•]\s*" + re.escape(seitenname) + r".*$", "", ergebnis, flags=re.I).strip()
     if domain.endswith("wikipedia.org"):
         ergebnis = re.sub(r"\s*[\-–—|]\s*Wikipedia.*$", "", ergebnis, flags=re.I).strip()
     # Kürzeren Markennamen am Ende nach ' | ' oder ' - ' prüfen (z. B. '| openHPI')
     basis_dom = domain.split(".")[0] if domain else ""
     if len(basis_dom) >= 3:
-        m_ende = re.search(r"\s+[\-|–—|·•]\s+([^|\-–—]{2,40})$", ergebnis)
+        m_ende = re.search(r"\s+[-–—|·•]\s+([^|\-–—]{2,40})$", ergebnis)
         if m_ende and basis_dom.lower() in m_ende.group(1).lower():
             vorne = ergebnis[: m_ende.start()].strip()
             if len(vorne) >= 5:

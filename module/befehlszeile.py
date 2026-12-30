@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """Befehlszeilen-Schnittstelle, Hilfemenü und Steuerungsablauf."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+import glob
 import os
 import sys
 from typing import Any, Dict, List, Optional
@@ -68,7 +69,10 @@ Voraussetzungen des Eingabeformats:
   Satz. Bilder als Pfad in eigener Zeile
   (Text danach als Bildunterschrift).
   URLs, DOIs, ISBNs und Quellenangaben
-  werden zu APA-7-Nachweisen aufgelöst."""
+  werden zu APA-7-Nachweisen aufgelöst.
+  Wildcards wie *.txt werden erkannt.
+  Mehrere Treffer werden nacheinander
+  umgewandelt."""
 
 
 FORMAT_SCHALTER: Dict[str, str] = {
@@ -106,7 +110,7 @@ WERT_OPTIONEN = {
     "--standardformat-setzen",
 }
 
-EINZELWERT_OPTIONEN = {"-g", "--format-speichern", "--standardformat-setzen"}
+EINZELWERT_OPTIONEN = {"-g", "-o", "--format-speichern", "--standardformat-setzen"}
 
 
 class BefehlszeilenFehler(Exception):
@@ -134,6 +138,7 @@ class Optionen:
     literatur_aus: Optional[bool] = None
     raender: Optional[str] = None
     eingabedatei: Optional[str] = None
+    eingabedateien: List[str] = field(default_factory=list)
 
 
 def _ist_bekanntes_schalter_token(token: str) -> bool:
@@ -178,7 +183,10 @@ def _wert_tokens_lesen(
         raise BefehlszeilenFehler(f"Für Option '{option}' fehlt ein Wert.")
 
     if option in EINZELWERT_OPTIONEN:
-        return roh_args[start_idx], start_idx + 1
+        wert = roh_args[start_idx]
+        if option == "-o" and wert.startswith("-"):
+            raise BefehlszeilenFehler("Für Option '-o' fehlt ein Ausgabepfad.")
+        return wert, start_idx + 1
 
     teile: List[str] = []
     idx = start_idx
@@ -352,14 +360,30 @@ def argumente_parsen(roh_args: List[str]) -> Optionen:
 
     if len(positions_tokens) == 1:
         opt.eingabedatei = positions_tokens[0]
+        opt.eingabedateien = [positions_tokens[0]]
     elif len(positions_tokens) > 1:
         kandidat = " ".join(positions_tokens)
-        if os.path.exists(kandidat) or not any(
-            t.lower().endswith(TEXT_ENDUNGEN) for t in positions_tokens[:-1]
-        ):
+
+        def _wirkt_wie_datei(token: str) -> bool:
+            return (
+                os.path.exists(token)
+                or token.lower().endswith(TEXT_ENDUNGEN)
+                or any(z in token for z in "*?[")
+            )
+
+        if os.path.exists(kandidat):
             opt.eingabedatei = kandidat
+            opt.eingabedateien = [kandidat]
+        elif (
+            all(_wirkt_wie_datei(t) for t in positions_tokens)
+            and any(t.lower().endswith(TEXT_ENDUNGEN) or any(z in t for z in "*?[") for t in positions_tokens)
+        ):
+            opt.eingabedateien = list(positions_tokens)
+        elif not any(t.lower().endswith(TEXT_ENDUNGEN) for t in positions_tokens[:-1]):
+            opt.eingabedatei = kandidat
+            opt.eingabedateien = [kandidat]
         else:
-            raise BefehlszeilenFehler("Es darf genau eine Eingabedatei angegeben werden.")
+            raise BefehlszeilenFehler("Es wurde keine gültige Eingabedatei angegeben.")
 
     return opt
 
@@ -486,6 +510,32 @@ def datei_umwandeln(
     return True
 
 
+def _eingabedateien_aufloesen(eintraege: List[str]) -> tuple[List[str], bool]:
+    """Löst Wildcard-Muster in Eingabepfaden auf und entfernt doppelte Einträge."""
+    ergebnis: List[str] = []
+    fehler_aufgetreten = False
+    for eintrag in eintraege:
+        if os.path.isfile(eintrag):
+            aufgeloest = [eintrag]
+        elif any(z in eintrag for z in "*?["):
+            treffer = sorted(
+                pfad
+                for pfad in glob.glob(eintrag)
+                if os.path.isfile(pfad) and pfad.lower().endswith(TEXT_ENDUNGEN)
+            )
+            if not treffer:
+                drucke_fehler(eintrag, "Keine passenden .txt- oder .md-Dateien gefunden.")
+                fehler_aufgetreten = True
+                continue
+            aufgeloest = treffer
+        else:
+            aufgeloest = [eintrag]
+        for pfad in aufgeloest:
+            if pfad not in ergebnis:
+                ergebnis.append(pfad)
+    return ergebnis, fehler_aufgetreten
+
+
 def hauptprogramm(argv: Optional[List[str]] = None) -> int:
     """Einstiegspunkt der Befehlszeile."""
     roh_args = sys.argv[1:] if argv is None else argv
@@ -513,13 +563,21 @@ def hauptprogramm(argv: Optional[List[str]] = None) -> int:
         return 0 if schriften_herunterladen() else 1
 
     if opt.format_speichern:
-        gespeichert, beschreibung = _format_speicherung_vorbereiten(opt)
+        try:
+            gespeichert, beschreibung = _format_speicherung_vorbereiten(opt)
+        except (OSError, ValueError) as fehler:
+            print(f"Fehler: {fehler}\n", file=sys.stderr)
+            return 1
         drucke_hinweis(f"Format gespeichert: -{gespeichert} ({beschreibung})")
         opt.format_name = gespeichert
 
     if opt.standardformat_setzen:
-        gespeichert_std = standard_format_speichern(opt.standardformat_setzen)
-        profil, _, _ = format_konfiguration_aufloesen(gespeichert_std)
+        try:
+            gespeichert_std = standard_format_speichern(opt.standardformat_setzen)
+            profil, _, _ = format_konfiguration_aufloesen(gespeichert_std)
+        except (OSError, ValueError) as fehler:
+            print(f"Fehler: {fehler}\n", file=sys.stderr)
+            return 1
         std_anzeige = (
             f"{profil.flag} ({profil.beschreibung})"
             if gespeichert_std in FORMAT_PROFILE
@@ -527,25 +585,37 @@ def hauptprogramm(argv: Optional[List[str]] = None) -> int:
         )
         drucke_hinweis(f"Standardformat gesetzt: {std_anzeige}")
 
-    if (opt.format_speichern or opt.standardformat_setzen) and not opt.eingabedatei:
+    if (opt.format_speichern or opt.standardformat_setzen) and not opt.eingabedateien:
         return 0
 
-    if not opt.eingabedatei:
+    if not opt.eingabedateien:
         print(HILFE_TEXT)
         return 1
 
-    erfolg = datei_umwandeln(
-        eingabepfad=opt.eingabedatei,
-        ausgabepfad=opt.ausgabe,
-        titel=opt.titel,
-        autor=opt.autor,
-        datum=opt.datum,
-        schriftgroesse=opt.groesse,
-        schrift=opt.schrift,
-        format_vorgabe=opt.format_name,
-        raender=opt.raender,
-        linksbuendig=opt.linksbuendig,
-        silbentrennung=opt.silbentrennung,
-        literatur_aus=opt.literatur_aus,
-    )
-    return 0 if erfolg else 1
+    dateien, aufloesungsfehler = _eingabedateien_aufloesen(opt.eingabedateien)
+    if opt.ausgabe and len(dateien) > 1:
+        print(
+            "Fehler: Bei mehreren Eingabedateien darf keine einzelne Ausgabedatei (-o) angegeben werden.\n",
+            file=sys.stderr,
+        )
+        return 2
+
+    alle_erfolgreich = not aufloesungsfehler
+    for eingabepfad in dateien:
+        erfolg = datei_umwandeln(
+            eingabepfad=eingabepfad,
+            ausgabepfad=opt.ausgabe,
+            titel=opt.titel,
+            autor=opt.autor,
+            datum=opt.datum,
+            schriftgroesse=opt.groesse,
+            schrift=opt.schrift,
+            format_vorgabe=opt.format_name,
+            raender=opt.raender,
+            linksbuendig=opt.linksbuendig,
+            silbentrennung=opt.silbentrennung,
+            literatur_aus=opt.literatur_aus,
+        )
+        if not erfolg:
+            alle_erfolgreich = False
+    return 0 if alle_erfolgreich else 1

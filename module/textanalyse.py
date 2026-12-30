@@ -96,10 +96,14 @@ def ist_autorenname(kandidat: str) -> bool:
     if s.startswith(("-", "–", "—", "*", ">", "•")):
         return False
     if s.endswith((".", "!", "?", ";", ":", "«", "»", "\"", "“", "”")):
-        if not re.search(r"\b[A-ZÄÖÜ]\.$", s):
+        if not re.search(r"\b[^\W\d_]\.$", s):
             return False
 
-    m_praefix = re.match(r"^(?:autor|author|von|by|verfasser|written\s+by)\s*[:\-–—]?\s*(.+)$", s, re.IGNORECASE)
+    m_praefix = re.match(
+        r"^(?:(?:autor|author|verfasser)\s*[:\-–—]\s*|(?:written\s+by|von|by)\s+)(.+)$",
+        s,
+        re.IGNORECASE,
+    )
     if m_praefix:
         s = m_praefix.group(1).strip()
 
@@ -119,7 +123,7 @@ def ist_autorenname(kandidat: str) -> bool:
         if len(teile) != 2 or len(teile[0].split()) > 2 or len(teile[1].split()) > 2:
             return False
 
-    woerter = re.findall(r"[A-Za-zÄÖÜäöüß]+(?:-[A-Za-zÄÖÜäöüß]+)?|\b[A-ZÄÖÜ]\.", s_bereinigt)
+    woerter = re.findall(r"[^\W\d_]+(?:-[^\W\d_]+)?|\b[^\W\d_]\.", s_bereinigt)
     if not (1 <= len(woerter) <= 5):
         return False
 
@@ -129,7 +133,7 @@ def ist_autorenname(kandidat: str) -> bool:
             return False
         if any(w_klein.endswith(endung) for endung in ("bericht", "analyse", "studie", "aufsatz", "entwurf", "gruppe", "version", "notes", "fire")):
             return False
-        if not (w[0].isupper() or w_klein in ("von", "van", "de", "der", "zu")):
+        if not (w[0].isupper() or w_klein in ("von", "van", "de", "der", "zu", "del", "da", "di", "la", "le", "el")):
             return False
 
     return True
@@ -241,8 +245,12 @@ def titel_und_autor_bereinigen(
             eindeutige_autoren.append(a)
 
     for a in eindeutige_autoren:
+        a_esc = re.escape(a)
         pat_ende = re.compile(
-            r"[\s\-_–—|:/]*(?:(?:von|by|autor|author)\s+)?[\s\-_–—|:/]*" + re.escape(a) + r"\s*$",
+            r"(?:^[\s\-_–—|:/]*(?:(?:von|by|autor|author)\s*:?\s*)?"
+            r"|(?:[\s]*[-–—|:/]+[\s]*|[\s]+(?:von|by|autor|author)\s*:?\s*))"
+            + a_esc
+            + r"\s*$",
             re.IGNORECASE,
         )
         if pat_ende.search(bereinigter_titel):
@@ -251,7 +259,7 @@ def titel_und_autor_bereinigen(
             bereinigter_titel = pat_ende.sub("", bereinigter_titel)
 
         pat_mitte = re.compile(
-            r"[\s\-_–—|:/]+(?:(?:von|by|autor|author)\s+)?" + re.escape(a) + r"[\s\-_–—|:/]+",
+            r"\s+[-–—|:/]\s+(?:(?:von|by|autor|author)\s+)?" + a_esc + r"\s+[-–—|:/]\s+",
             re.IGNORECASE,
         )
         bereinigter_titel = pat_mitte.sub(" ", bereinigter_titel)
@@ -282,8 +290,8 @@ def titel_und_autor_bereinigen(
 
 def metadatenvorspann_trennen(
     rohtext: str,
-    standard_autor: Optional[str] = None,
-    standard_datum: Optional[str] = None,
+    vorgabe_autor: Optional[str] = None,
+    vorgabe_datum: Optional[str] = None,
     bekannter_titel: Optional[str] = None,
 ) -> Tuple[Optional[str], Optional[str], Optional[str], List[str]]:
     """Trennt Titel, Autor, Datum und den eigentlichen Textkörper im Dokumentkopf."""
@@ -294,7 +302,7 @@ def metadatenvorspann_trennen(
 
     gefundener_titel: Optional[str] = None
     gefundener_autor: Optional[str] = None
-    gefundenes_datum: Optional[str] = standard_datum
+    gefundenes_datum: Optional[str] = vorgabe_datum
     idx = start_idx
 
     datums_regexe = [re.compile(m, re.IGNORECASE) for m in DATUMS_MUSTER]
@@ -317,7 +325,7 @@ def metadatenvorspann_trennen(
         m_a = re.match(r"^(?:Autor|Author|Von|By|Verfasser|Written\s+by):\s*(.+)$", zeile_s, re.IGNORECASE)
         if not m_a:
             m_av = re.match(
-                r"^(?:Autor|Author|Verfasser|Written\s+by|Von|By)\s+([A-ZÄÖÜ][A-Za-zÄÖÜäöüß]+(?:\s+[A-ZÄÖÜ][A-Za-zÄÖÜäöüß]+)+)$",
+                r"^(?:Autor|Author|Verfasser|Written\s+by|Von|By)\s+([^\W\d_][^\W\d_]*(?:\s+[^\W\d_][^\W\d_]*)+)$",
                 zeile_s,
             )
             if m_av and ist_autorenname(m_av.group(1)):
@@ -360,12 +368,12 @@ def metadatenvorspann_trennen(
                     idx += 1
                     continue
 
-        # 6. Autor ohne Präfix
-        if not standard_autor and ist_autorenname(zeile_s):
+        # 6. Autor ohne Präfix (Kopfzeile wird auch bei Vorgabe konsumiert)
+        if ist_autorenname(zeile_s):
             if not gefundener_autor:
                 gefundener_autor = zeile_s
-                idx += 1
-                continue
+            idx += 1
+            continue
 
         break
 
@@ -377,8 +385,8 @@ def metadatenvorspann_trennen(
     if gefundener_titel and ist_autorenname(gefundener_titel) and (not gefundener_autor or not ist_autorenname(gefundener_autor)):
         gefundener_titel, gefundener_autor = gefundener_autor, gefundener_titel
 
-    endgueltiger_autor = gefundener_autor if gefundener_autor else standard_autor
-    endgueltiges_datum = gefundenes_datum if gefundenes_datum else standard_datum
+    endgueltiger_autor = vorgabe_autor if vorgabe_autor else gefundener_autor
+    endgueltiges_datum = gefundenes_datum if gefundenes_datum else vorgabe_datum
     return gefundener_titel, endgueltiger_autor, endgueltiges_datum, rest_zeilen
 
 

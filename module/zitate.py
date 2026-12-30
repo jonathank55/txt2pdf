@@ -17,6 +17,7 @@ from .konfiguration import (
     STANDARD_FORMAT,
     TYPST_BLOCKSATZ_LIMITS,
     ZITATE_CACHE_DATEI,
+    atomar_text_schreiben,
     format_profil_holen,
     typst_umbruch_parameter,
 )
@@ -61,11 +62,7 @@ def zitate_cache_speichern(cache: Dict[str, dict]) -> None:
     """Speichert Zitationsmetadaten atomar im Cache-Verzeichnis."""
     with _CACHE_SPERRE:
         try:
-            os.makedirs(os.path.dirname(ZITATE_CACHE_DATEI), exist_ok=True)
-            temp_datei = f"{ZITATE_CACHE_DATEI}.tmp"
-            with open(temp_datei, "w", encoding="utf-8") as f:
-                json.dump(cache, f, ensure_ascii=False, indent=2)
-            os.replace(temp_datei, ZITATE_CACHE_DATEI)
+            atomar_text_schreiben(ZITATE_CACHE_DATEI, json.dumps(cache, ensure_ascii=False, indent=2))
         except Exception:
             pass
 
@@ -278,7 +275,11 @@ def isbn_metadaten_abrufen(isbn_str: str) -> Optional[Dict[str, Any]]:
     cache = zitate_cache_laden()
     if cache_schluessel in cache:
         eintrag = cache[cache_schluessel]
-        if eintrag.get("title") and not _ist_ungueltiger_titel(eintrag.get("title")):
+        if (
+            eintrag.get("v") == AKTUELLE_CACHE_VERSION
+            and eintrag.get("title")
+            and not _ist_ungueltiger_titel(eintrag.get("title"))
+        ):
             return eintrag
 
     titel = ""
@@ -413,6 +414,7 @@ def isbn_metadaten_abrufen(isbn_str: str) -> Optional[Dict[str, Any]]:
     if titel and not _ist_ungueltiger_titel(titel):
         auth_str = autorenliste_nach_apa(autoren) if autoren else ""
         ergebnis = {
+            "v": AKTUELLE_CACHE_VERSION,
             "type": "book",
             "author": auth_str if not _ist_ungueltiger_autor(auth_str) else "",
             "year": jahr,
@@ -604,10 +606,12 @@ def link_untersuchen(url: str) -> Optional[Dict[str, str]]:
         ):
             return eintrag
 
+    geparst = urllib.parse.urlparse(saubere_url)
+    domain = re.sub(r"^www\.", "", geparst.netloc.lower())
     doi_treffer = re.search(r"10\.\d{4,9}/[-._;()/:A-Za-z0-9]+", saubere_url)
-    ist_doi = "doi.org" in saubere_url or bool(doi_treffer)
+    ist_doi = domain in ("doi.org", "dx.doi.org") and bool(doi_treffer)
     if ist_doi:
-        doi_str = doi_treffer.group(0) if doi_treffer else saubere_url.split("doi.org/")[-1].strip("/")
+        doi_str = url_bereinigen(doi_treffer.group(0))
         doi_meta = doi_metadaten_abrufen(doi_str, saubere_url)
         if doi_meta:
             doi_meta["v"] = AKTUELLE_CACHE_VERSION  # type: ignore[assignment]
@@ -616,8 +620,6 @@ def link_untersuchen(url: str) -> Optional[Dict[str, str]]:
             return doi_meta
         return None
 
-    geparst = urllib.parse.urlparse(saubere_url)
-    domain = re.sub(r"^www\.", "", geparst.netloc.lower())
     inst_karte = {
         "destatis.de": "Statistisches Bundesamt",
         "rki.de": "Robert Koch-Institut",
@@ -855,6 +857,34 @@ def zitat_nach_apa7(rohzitat: str, kontext_text: str = "", sprache: Optional[str
     if not sauber:
         return {}
 
+    # Markdown-Auszeichnungen aus Quellenangaben entfernen, damit sie nicht in der APA-Ausgabe landen.
+    markdown_linktext = ""
+    m_md_link = re.search(
+        r"\[([^\]]+)\]\((https?://[^\s)]+|doi:[^\s)]+|10\.\d{4,9}/[^\s)]+)\)",
+        sauber,
+    )
+    if m_md_link:
+        markdown_linktext = m_md_link.group(1).strip()
+        ziel = m_md_link.group(2).strip()
+        if ziel.lower().startswith("doi:"):
+            ziel = f"https://doi.org/{ziel.split(':', 1)[1].strip()}"
+        elif re.match(r"^10\.\d{4,9}/", ziel):
+            ziel = f"https://doi.org/{ziel}"
+        sauber = f"{sauber[:m_md_link.start()]}{markdown_linktext} {ziel}{sauber[m_md_link.end():]}"
+
+    for muster in (
+        r"\*\*\*(.+?)\*\*\*",
+        r"___(.+?)___",
+        r"\*\*(.+?)\*\*",
+        r"__(.+?)__",
+        r"~~(.+?)~~",
+        r"`([^`\n]+)`",
+        r"(?<!\w)\*([^*\n]+?)\*(?!\w)",
+        r"(?<!\w)_([^_\n]+?)_(?!\w)",
+    ):
+        sauber = re.sub(muster, r"\1", sauber)
+    sauber = sauber.strip()
+
     bib_kopf_re = re.compile(rf"^(?:{BIBLIOGRAFIE_WOERTER_MUSTER})\b:?\s*$", re.IGNORECASE)
     if bib_kopf_re.match(sauber):
         return {}
@@ -997,10 +1027,18 @@ def zitat_nach_apa7(rohzitat: str, kontext_text: str = "", sprache: Optional[str
 
     # 6. URL / DOI
     m_url = re.search(r'https?://[^\s<>"\'\[\]]+', sauber)
-    saubere_url = url_bereinigen(m_url.group(0)) if m_url else ""
+    m_doi = re.search(r'\b(?:doi:\s*)?(10\.\d{4,9}/[^\s<>"\'\[\]]+)', sauber, re.I)
+    saubere_url = ""
+    if m_url:
+        saubere_url = url_bereinigen(m_url.group(0))
+    elif m_doi:
+        saubere_url = f"https://doi.org/{url_bereinigen(m_doi.group(1))}"
     link_meta = link_untersuchen(saubere_url) if saubere_url else None
 
-    text_ohne_url = re.sub(r'https?://[^\s<>"\'\[\]]+', "", sauber).strip().rstrip(".,;:")
+    text_ohne_url = re.sub(r'https?://[^\s<>"\'\[\]]+', "", sauber)
+    if not m_url and m_doi:
+        text_ohne_url = (sauber[: m_doi.start()] + sauber[m_doi.end() :])
+    text_ohne_url = text_ohne_url.strip().rstrip(".,;:")
     if bib_kopf_re.match(text_ohne_url):
         return {}
 
@@ -1024,6 +1062,9 @@ def zitat_nach_apa7(rohzitat: str, kontext_text: str = "", sprache: Optional[str
             quelle = teile[-1].strip().rstrip(".,;:")
         else:
             titel = rest.strip().rstrip(".,;:")
+
+    if not titel and markdown_linktext:
+        titel = markdown_linktext
 
     if link_meta:
         if link_meta.get("author") and (not autor or autor.lower() in link_meta.get("source", "").lower() or autor.lower() in ("o. a.", "ohne autor")):
@@ -1193,7 +1234,7 @@ def literaturverzeichnis_typst(
     return f"""
 {kopf}
 
-#show link: set text(fill: rgb("#0b57d0"))
+#show link: set text(fill: rgb("{profil.linkfarbe}"))
 #show link: it => {{
   show ".": "." + sym.zws
   it
