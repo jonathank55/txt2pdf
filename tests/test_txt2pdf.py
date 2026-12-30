@@ -1353,6 +1353,17 @@ class TestWebMetadatenUndZitate(unittest.TestCase):
         betont = zitat_nach_apa7("**Muster, A. (2023).** _Werk der Beispiele._")
         self.assertEqual(betont["formatted"], "Muster, A. (2023). _Werk der Beispiele._")
 
+    def test_fragezeichen_am_titelende_erhaelt_keinen_zusatzpunkt(self):
+        with mock.patch("module.zitate.link_untersuchen", return_value={
+            "author": "Wirtschaft im Südwesten",
+            "year": "2026",
+            "title": "Einfach nur ein Bombengeschäft?",
+            "source": "Wirtschaft im Südwesten",
+        }):
+            quelle = zitat_nach_apa7("https://www.wirtschaft-im-suedwesten.example/dossiers/bombengeschaeft")
+        self.assertIn("_Einfach nur ein Bombengeschäft?_", quelle["formatted"])
+        self.assertNotIn("?.", quelle["formatted"])
+
     def test_html_parser_ignoriert_skripte_noscript_url_autoren_und_nutzt_graph(self):
         html = (
             "<html><head>"
